@@ -198,6 +198,119 @@ fn summarize_tree(tree: &Value) -> (Vec<Value>, Vec<String>) {
     (interactive, texts)
 }
 
+/// Id de la ventana enfocada, si se puede leer (barato, vía mmsg).
+async fn focused_id_opt() -> Option<i64> {
+    crate::mangowc_ipc::get_focused_raw()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("id").and_then(|x| x.as_i64()))
+}
+
+/// Ids de ventanas visibles (barato, vía mmsg).
+async fn window_ids() -> Vec<i64> {
+    crate::mangowc_ipc::list_windows_raw()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|w| w.get("id").and_then(|x| x.as_i64()))
+        .collect()
+}
+
+/// Foto compacta del árbol para comparar antes/después de un click.
+/// `None` si la app no es accesible o se supera el timeout (25s, depth 8).
+async fn summary_snapshot(pid: i64, appid: &str, title: &str) -> Option<Value> {
+    let fut = crate::atspi_reader::window_tree(pid, appid, title, 8);
+    let body = tokio::time::timeout(std::time::Duration::from_secs(25), fut)
+        .await
+        .ok()?
+        .ok()?;
+    let (interactive, texts) = summarize_tree(&body["tree"]);
+    let mut names: Vec<String> = interactive
+        .iter()
+        .filter_map(|e| {
+            e.get("name")
+                .and_then(|n| n.as_str())
+                .map(|s| s.to_owned())
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    Some(serde_json::json!({
+        "interactive_count": interactive.len(),
+        "names": names,
+        "texts": texts.join("\n"),
+    }))
+}
+
+/// Compara antes/después de un click y devuelve la evidencia de efecto.
+/// `verified` lo decide el llamante: foco cambió, ventanas añadidas/quitas,
+/// o el summary cambió.
+fn diff_click_effect(
+    focus_before: Option<i64>,
+    focus_after: Option<i64>,
+    wins_before: &[i64],
+    wins_after: &[i64],
+    sum_before: Option<&Value>,
+    sum_after: Option<&Value>,
+) -> Value {
+    use std::collections::HashSet;
+    let focus_changed = matches!((focus_before, focus_after), (Some(b), Some(a)) if b != a);
+    let set_b: HashSet<i64> = wins_before.iter().copied().collect();
+    let set_a: HashSet<i64> = wins_after.iter().copied().collect();
+    let mut added: Vec<i64> = set_a.difference(&set_b).copied().collect();
+    let mut removed: Vec<i64> = set_b.difference(&set_a).copied().collect();
+    added.sort();
+    removed.sort();
+    let (summary_checked, summary_changed, summary_detail) = match (sum_before, sum_after) {
+        (Some(b), Some(a)) => {
+            let cb = b["interactive_count"].as_u64().unwrap_or(0);
+            let ca = a["interactive_count"].as_u64().unwrap_or(0);
+            let names_of = |v: &Value| -> HashSet<String> {
+                v["names"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let nb = names_of(b);
+            let na = names_of(a);
+            let mut names_added: Vec<String> =
+                na.difference(&nb).take(5).cloned().collect();
+            let mut names_removed: Vec<String> =
+                nb.difference(&na).take(5).cloned().collect();
+            names_added.sort();
+            names_removed.sort();
+            let texts_changed = b["texts"] != a["texts"];
+            let changed =
+                cb != ca || !names_added.is_empty() || !names_removed.is_empty() || texts_changed;
+            let detail = serde_json::json!({
+                "interactive_count_before": cb, "interactive_count_after": ca,
+                "names_added": names_added, "names_removed": names_removed,
+                "texts_changed": texts_changed,
+            });
+            (true, changed, detail)
+        }
+        _ => (
+            false,
+            false,
+            serde_json::json!(
+                "summary no disponible antes o después (timeout o app no accesible)"
+            ),
+        ),
+    };
+    serde_json::json!({
+        "focus_before": focus_before, "focus_after": focus_after,
+        "focus_changed": focus_changed,
+        "windows_added": added, "windows_removed": removed,
+        "summary_checked": summary_checked, "summary_changed": summary_changed,
+        "summary_detail": summary_detail,
+    })
+}
+
 async fn sync_list_into_state(st: &SharedState) -> anyhow::Result<Vec<Value>> {
     let raw = crate::mangowc_ipc::list_windows_raw().await?;
     for w in &raw {
@@ -445,29 +558,66 @@ impl MangoMcp {
         }
     }
 
-    #[tool(description = "Clic de ratón a coordenadas absolutas. ÚLTIMO RECURSO: preferir invoke_accessible_action. Requiere ydotoold como root.")]
+    #[tool(description = "Clic de ratón a coordenadas absolutas + VERIFICACIÓN de efecto (foco, ventanas, diff AT-SPI). ÚLTIMO RECURSO: preferir invoke_accessible_action. Requiere ydotoold como root.")]
     async fn click_at(
         &self,
         Parameters(a): Parameters<ClickArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        if resolve_window(a.window_id).await.is_err() {
-            return Ok(CallToolResult::structured(serde_json::json!({
-                "accessible": false, "window_id": a.window_id,
-                "reason": "window_not_found", "can_continue": false,
-            })));
-        }
+        let (pid, appid, title) = match resolve_window(a.window_id).await {
+            Ok(t) => t,
+            Err(body) => return Ok(CallToolResult::structured(body)),
+        };
         let button = a.button.clone().unwrap_or_else(|| "left".into());
-        match crate::input::click_at(a.x, a.y, &button).await {
-            Ok(how) => Ok(CallToolResult::structured(serde_json::json!({
-                "ok": true, "window_id": a.window_id,
-                "x": a.x, "y": a.y, "button": button, "via": how,
-                "note": "click_at es último recurso; preferir invoke_accessible_action",
-            }))),
-            Err(e) => Ok(CallToolResult::structured(serde_json::json!({
-                "ok": false, "window_id": a.window_id,
-                "reason": "input_failed", "detail": e.to_string(),
-            }))),
-        }
+        // 1. Estado previo (foco + ventanas son baratos; el summary va con timeout).
+        let focus_before = focused_id_opt().await;
+        let wins_before = window_ids().await;
+        let sum_before = summary_snapshot(pid, &appid, &title).await;
+        // 2. El click propiamente dicho (con calibración; falla honesto si no converge).
+        let (how, calib) = match crate::input::click_at(a.x, a.y, &button).await {
+            Ok(t) => t,
+            Err(e) => {
+                return Ok(CallToolResult::structured(serde_json::json!({
+                    "ok": false, "window_id": a.window_id,
+                    "reason": "input_failed", "detail": e.to_string(),
+                })));
+            }
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        // 3. Estado posterior y diff = atribución de efecto.
+        let focus_after = focused_id_opt().await;
+        let wins_after = window_ids().await;
+        let sum_after = summary_snapshot(pid, &appid, &title).await;
+        let effect = diff_click_effect(
+            focus_before,
+            focus_after,
+            &wins_before,
+            &wins_after,
+            sum_before.as_ref(),
+            sum_after.as_ref(),
+        );
+        let verified = effect["focus_changed"]
+            .as_bool()
+            .unwrap_or(false)
+            || effect["summary_changed"].as_bool().unwrap_or(false)
+            || !effect["windows_added"]
+                .as_array()
+                .map(|v| v.is_empty())
+                .unwrap_or(true)
+            || !effect["windows_removed"]
+                .as_array()
+                .map(|v| v.is_empty())
+                .unwrap_or(true);
+        Ok(CallToolResult::structured(serde_json::json!({
+            "ok": true, "window_id": a.window_id,
+            "x": a.x, "y": a.y, "button": button, "via": how,
+            "calibration": calib,
+            "effect": effect, "verified": verified,
+            "note": if verified {
+                "efecto observado tras el click (ver effect)"
+            } else {
+                "click entregado pero SIN efecto observable: acto de fe no confirmado"
+            },
+        })))
     }
 
     #[tool(description = "Texto plano agregado del árbol AT-SPI. Rápido; para detalle usar get_window_content.")]

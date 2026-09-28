@@ -101,6 +101,16 @@ pub async fn get_client_raw(id: i64) -> Result<Option<Value>> {    let s = try_m
     Ok(Some(serde_json::from_str(&s).unwrap_or(Value::String(s))))
 }
 
+/// Posición actual del cursor en coordenadas lógicas del compositor.
+pub async fn cursor_pos() -> Result<(f64, f64)> {
+    let s = try_many(vec![vec!["get".into(), "cursorpos".into()]]).await?;
+    let v: Value =
+        serde_json::from_str(&s).context("mmsg get cursorpos no devolvió JSON")?;
+    let x = v.get("x").and_then(|x| x.as_f64()).context("sin x")?;
+    let y = v.get("y").and_then(|y| y.as_f64()).context("sin y")?;
+    Ok((x, y))
+}
+
 /// Localiza una ventana por id y devuelve (pid, appid, title).
 /// Error honesto si no existe (el agente no debe inventar ids).
 pub async fn find_window(id: i64) -> Result<(i64, String, String)> {

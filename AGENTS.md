@@ -189,11 +189,18 @@ Electron sin flag, Flatpak/Snap, canvas/PDF/WebGL, y gnome-calculator
 (estructural pero sin hojas: el caso más frustrante).
 
 Cabos sueltos (deuda nombrada):
-1. **`click_at` verificado a mecanismo, no a efecto.** ydotool ejecuta sin
-   error, pero no hay evidencia de que el click hiciera lo esperado.
-   Importa para apps sin acciones AT-SPI. Criterio de cierre: repetir la
-   prueba del botón `New Tab` por coordenadas y comprobar la pestaña nueva
-   en el árbol (comparar contra `invoke`, que sí está verificado a efecto).
+1. **`click_at` verificado a efecto (2026-09-27, noche).** Cerrado con el
+   criterio previsto: botón `New Tab` por coordenadas → pestaña nueva
+   (nodos `New Tab` 2→3 en el árbol). Hallazgos del camino, todos en código:
+   `mousemove` sin `-a` es RELATIVO; ydotool habla en píxeles de dispositivo
+   (aquí factor 2x) → `click_at` autocalibra (mover→leer `cursorpos`→reintentar
+   1 vez; si no converge, falla honesto sin click a ciego; `MCP_YDOTOOL_SCALE`
+   lo salta); códigos 1.0.4: left=`0xC0`, right=`0xC1`, middle=`0xC2`
+   (middle/right estaban cruzados); y la respuesta trae `calibration` +
+   `effect` (foco, ventanas ±, diff de summary) + `verified`.
+   Trampa de tiling: si la ventana está en otro tag, el click cae sobre otro
+   contenido — la verificación lo detecta (`verified:false`), no hay falsos
+   positivos.
 2. **Conexiones AT-SPI sin reutilizar.** Cada tool abre una conexión al bus
    (`:1.18/:1.19/:1.30/:1.34` vistas del mismo proceso). En sesiones largas
    de agente es un leak. Criterio de cierre: una `AccessibilityConnection`
