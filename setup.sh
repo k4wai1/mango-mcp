@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# mango-mcp setup.sh — idempotente, Debian 12, VPS 1CPU/1GB sin GPU
+# mango-mcp setup.sh — idempotente, Debian 12/13. Compila MangoWC + deps desde src/.
+# Solo necesario si el sistema NO trae MangoWC/wlroots/scenefx compatibles.
 # Uso:
 #   ./setup.sh user        -> todo lo que NO necesita root (rust, clones, builds en $HOME/.local)
-#   sudo ./setup.sh root   -> solo apt deps (pídeselo a kirara con su password)
+#   sudo ./setup.sh root   -> solo apt deps
 set -euo pipefail
 MODE="${1:-user}"
 PREFIX="${PREFIX:-$HOME/.local}"
 SRC="$HOME/mango-mcp/src"
 LOGS="$HOME/mango-mcp/logs"
-JOBS="${JOBS:-1}"  # VPS pequeño: -j1 para no hacer OOM
+JOBS="${JOBS:-1}"  # máquinas pequeñas: -j1 para no hacer OOM
 
 log(){ echo "[setup:$MODE] $*"; }
 

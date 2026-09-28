@@ -135,7 +135,7 @@ No hay camino alternativo. El MCP no inventa contenido.
 - **rmcp 3.4.1**: `RoleServer` se importa de `rmcp::{RoleServer}`, `Parameters` de `handler::server::wrapper::Parameters`, `schemars = "1"`, `get_info() -> ServerConfig` vía `ServerConfig::new(...)` (struct non-exhaustive, sin literal). Transporte `StreamableHttpService` stateless (`with_legacy_session_mode(false).with_json_response(true)`) en `/mcp` + `GET /sse` debug + `/health`.
 - **Jev**: `POST /api/alpha/decisions`, `model typesafe/jev-1.13`, `{state, questions}`. Sin `OPENROUTER_API_KEY` → stub `{mock:true}` para probar sin gastar.
 - **Estado**: `DesktopState{windows, focused_id, history(100)}` en `Arc<RwLock>`, actualizado en cada tool + task `watch focusing-client`.
-- **VPS 1CPU/1GB**: todo con `CARGO_BUILD_JOBS=1` / `ninja -j1`, prefix `$HOME/.local`, logs en `~/mango-mcp/logs/`.
+- **Máquinas pequeñas**: todo con `CARGO_BUILD_JOBS=1` / `ninja -j1`, prefix `$HOME/.local`, logs en `logs/`.
 
 ## Dónde está cada cosa
 - `setup.sh`: `root` = apt (lo ejecuta el humano con sudo), `user` = rust+clones+meson builds.
@@ -150,8 +150,8 @@ No hay camino alternativo. El MCP no inventa contenido.
 
 - **Quedarse en MangoWC 0.14.4** (`/usr/local/bin`, wlroots 0.19 + scenefx 0.4).
   No recompilar wlroots/scenefx ni tocar Mesa 25.0.7 del sistema.
-  Proyecto local en `/home/luis/Mango-mcp` (rsync del VPS sin
-  `build/`, `target/`, `mesa-24/`, `mesa-dl/`).
+  Fuentes vendored en `src/` (wlroots, scenefx, mangowc, mmsg y deps) solo
+  como referencia; no recompilar si el sistema ya trae MangoWC compatible.
 - **`get all-clients` en 0.14.4 devuelve `{"clients":[...]}`**, no array pelado
   como en 0.17.3. `parse_clients` soporta ambos. Además `mmsg` sale con
   exit 0 aunque el body sea `{"error":"unknown command"}` (flags viejos en
@@ -167,10 +167,48 @@ No hay camino alternativo. El MCP no inventa contenido.
   Jev real verificado: `choice foot 0.93 / noul 0.06`,
   `typesafe/jev-1.13-20260917`, ~$0.00005/llamada.
 
-## Bloqueo headless en este VPS (2026-09-27, ver README)
-- Cirrus GD 5446, sin render node, Mesa 22.3 swrast sin EGL_EXT_image_dma_buf_import
-  → fx_renderer no inicia ni con WLR_RENDERER_FORCE_SOFTWARE=1.
-- mangowc compilado con -Dxwayland=disabled (wlroots sin X). Reactivar: instalar
-  libxcb-xkb-dev, borrar src/wlroots/build + markers ~/.local, quitar el flag.
-- MCP verificado sin compositor: initialize, tools/list (6/6), tools/call
-  (get_desktop_state, ask_jev mock, list_windows error controlado), /health, /sse.
+## Techo real y cabos sueltos (2026-09-27)
+
+Lo que vale de este resultado:
+- Brave con 297 elementos + `press` en `New Tab` por D-Bus puro = la prueba
+  dura de que la accesibilidad pura funciona en apps complejas.
+- El ciclo Jev completo (plan 0.99 → choose 1.0 entre 297 → invoke true →
+  verify 0.83) es un agente eligiendo, actuando y verificando. Eso es lo
+  difícil, y está hecho.
+- El veredicto honesto sobre 2+3=5 ("el teclado escribió, el humano vio
+  el 5; el MCP no puede verificarlo solo") es una limitación real, no un
+  fracaso. Documentarla así es lo que prometía el pivote.
+- El bug de `object_as_accessible` (ver arriba) merecería un issue upstream:
+  cualquier proyecto que confíe en ese fallback está roto sin saberlo.
+- kcalc descartada con evidencia > kcalc funcionando a medias.
+
+Techo por diseño (no es bug del MCP, es AT-SPI en Linux en 2026):
+automatizables = Blink/Gecko, GTK4 con bridge, Qt con
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. Fuera por diseño: terminales,
+Electron sin flag, Flatpak/Snap, canvas/PDF/WebGL, y gnome-calculator
+(estructural pero sin hojas: el caso más frustrante).
+
+Cabos sueltos (deuda nombrada):
+1. **`click_at` verificado a mecanismo, no a efecto.** ydotool ejecuta sin
+   error, pero no hay evidencia de que el click hiciera lo esperado.
+   Importa para apps sin acciones AT-SPI. Criterio de cierre: repetir la
+   prueba del botón `New Tab` por coordenadas y comprobar la pestaña nueva
+   en el árbol (comparar contra `invoke`, que sí está verificado a efecto).
+2. **Conexiones AT-SPI sin reutilizar.** Cada tool abre una conexión al bus
+   (`:1.18/:1.19/:1.30/:1.34` vistas del mismo proceso). En sesiones largas
+   de agente es un leak. Criterio de cierre: una `AccessibilityConnection`
+   compartida (p. ej. en el estado o `OnceLock`) + `busctl list` estable.
+3. **Umbral de `ask_jev_verify` sin definir.** El flujo Brave dio noul 0.83,
+   no 1.0. Política propuesta (pendiente confirmar): si noul < 0.8,
+   reintentar UNA vez con estado fresco; si sigue bajo, parar y reportar
+   al humano con el estado final. Nunca loopear sin tope (`max_steps` manda).
+
+## Nota histórica: headless sin GPU (2026-09-27)
+
+- El proyecto nació contra una máquina sin render node (swrast sin
+  `EGL_EXT_image_dma_buf_import` → `fx_renderer` no inicia). Todo lo
+  verificado es contra compositor vivo; headless queda sin verificar.
+- Si recompilas mangowc desde `src/` sin X en wlroots, usa
+  `-Dxwayland=disabled` (reactivar: `libxcb-xkb-dev` + quitar el flag).
+- MCP verificado sin compositor en su día: initialize, tools/list,
+  get_desktop_state vacío, ask_jev mock, list_windows con error controlado.

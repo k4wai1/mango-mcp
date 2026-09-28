@@ -1,7 +1,7 @@
 # mango-mcp — ARCHITECTURE
 
 ## 1. Objetivo
-Servidor MCP que permite a un agente IA controlar MangoWC (Wayland, wlroots) y delegar decisiones rápidas a Jev (TypeSafe, System One) vía OpenRouter, con contexto conservado entre llamadas. Corre headless en VPS Debian 12 sin GPU.
+Servidor MCP que permite a un agente IA controlar MangoWC (Wayland, wlroots) y delegar decisiones rápidas a Jev (TypeSafe, System One) vía OpenRouter, con contexto conservado entre llamadas. Corre dentro de una sesión MangoWC viva. Lectura de GUI solo vía AT-SPI (sin OCR ni screenshots); entrada vía AT-SPI/wtype/ydotool.
 
 ## 2. Hallazgos (corrigen el prompt original)
 - **mmsg standalone (`-g -c`, `-d`) está deprecado.** El repo `DreamMaoMao/mmsg` dice "integrated into mangowc". El `mmsg` actual vive en `mangowc/mmsg/mmsg.c` y usa sintaxis nueva:
@@ -13,15 +13,15 @@ Servidor MCP que permite a un agente IA controlar MangoWC (Wayland, wlroots) y d
 - **Jev no es chat.** Endpoint `POST https://openrouter.ai/api/alpha/decisions`, body `{model:"typesafe/jev-1.13", state:Value, questions:{name:{type,instructions,criteria}}}`. Tipos `noul|choice|score`. Responde `{answers:{...}, model_version}`. Model alias con tilde `~typesafe/jev-latest` también válido.
 - **rmcp**: usar `StreamableHttpService` (moderno) + endpoint SSE legacy `/sse` para `curl` y debug remoto. Puerto `timestamp_ms % 10000 + 50000`.
 
-## 3. Layout en VPS
+## 3. Layout (raíz del repo)
 ```
-/home/kirara/mango-mcp/
-  setup.sh            # idempotente: root=apt, user=rust+clones+builds en ~/.local
+mango-mcp/
+  setup.sh            # idempotente: root=apt, user=rust+clones+builds en ~/.local (opcional)
   ARCHITECTURE.md     # este archivo
-  src/{wlroots,scenefx,mangowc,mmsg}  # clones
-  mango-mcp-server/   # crate Rust (cargo new)
-    src/{main.rs,mangowc_ipc.rs,jev_client.rs,state.rs,tools.rs}
-  .env                # OPENROUTER_API_KEY=... (no commitear, chmod 600)
+  src/{wlroots,scenefx,mangowc,mmsg,...}  # fuentes vendored (referencia)
+  mango-mcp-server/   # crate Rust
+    src/{main.rs,mangowc_ipc.rs,jev_client.rs,state.rs,tools.rs,atspi_reader.rs,input.rs}
+  .env                # OPENROUTER_API_KEY=... (no commitear, chmod 600; ver .env.example)
   logs/
 ```
 
@@ -63,28 +63,32 @@ Authorization: Bearer $OPENROUTER_API_KEY
 - Respuesta se reenvía tal cual + `confidence` extraído. Nunca inventa opciones (Jev no genera texto).
 - Inyecta siempre `desktop` (ventanas, foco, tiempos) en `state`.
 
-## 7. Tools MCP (rmcp #[tool])
-1. `list_windows() -> {windows:[{id,title,app_id,monitor,secs_since_focus,focused}]}`.
-2. `focus_window(window_id:i64) -> {ok, focused:{...}}`.
-3. `get_focused_window() -> {window|null}`.
-4. `get_window_progress(window_id) -> {alive, active_secs, is_focused}`.
-5. `ask_jev(state:Value, questions:Map) -> {answers, model_version}`.
-6. `get_desktop_state() -> {windows, focused_id, history, ts_ms}` — formato para el modelo principal.
+## 7. Tools MCP (rmcp #[tool], 15 en total)
+Ventanas (mmsg): `list_windows`, `focus_window`, `get_focused_window`,
+`get_window_progress`, `get_desktop_state`.
+Accesibilidad (AT-SPI, ver `atspi_reader.rs`): `get_window_content`,
+`get_accessible_tree_summary`, `invoke_accessible_action`, `get_window_text`.
+Entrada (ver `input.rs`): `send_keys` (wtype→ydotool), `click_at` (ydotool,
+último recurso).
+Jev (ver `jev_client.rs`): `ask_jev`, `ask_jev_plan`, `ask_jev_verify`,
+`ask_jev_choose_element` (tipos nativos choice/noul/score; sin key → stub mock).
 
 Transporte: `StreamableHttpService` en `/mcp` + SSE en `/sse`, bind `0.0.0.0:$PORT`. `PORT = timestamp_ms%10000+50000` calculado al arrancar si `PORT` no está seteado. Logs `tracing`.
 
-## 8. Headless
+## 8. Headless (vía no verificada)
+
 ```bash
 export PATH=$HOME/.local/bin:$PATH
 export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1
 export XDG_RUNTIME_DIR=/run/user/$(id -u) MANGO_INSTANCE_SIGNATURE=$XDG_RUNTIME_DIR/mango-...
 mango &  # o ./src/mangowc/build/mango
 mmsg get all-clients
-WAYLAND_DISPLAY=wayland-1 foot &
 ```
+Requiere render node con Mesa que importe dma-buf; sin él, `fx_renderer`
+no inicia. Todo lo verificado es contra compositor vivo.
 
 ## 9. Riesgos
-- VPS 1CPU/1GB: builds con `-j1`, sin ejemplos. OOM posible → usar swap existente, no paralelizar.
-- `foot` puede no arrancar headless → fallback `weston-terminal` / cliente mínimo `wayland-info`.
-- Firewall: abrir `$PORT` (ufw/iptables) para SSE remoto.
-- Key: solo en `~/mango-mcp/.env` chmod 600, nunca en logs.
+- Máquinas pequeñas: builds con `-j1`, sin ejemplos. OOM posible → no paralelizar.
+- Key: solo en `.env` (chmod 600, en `.gitignore`), nunca en logs.
+- AT-SPI: una conexión por tool (leak conocido, ver AGENTS.md); apps fuera
+  del bus → error honesto, sin alternativas.
