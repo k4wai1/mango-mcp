@@ -1,0 +1,49 @@
+{
+ "button": "left",
+ "calibration": {
+  "landed": {
+   "x": 290,
+   "y": 40
+  },
+  "requested": {
+   "x": 289,
+   "y": 40
+  },
+  "scale_used": 2.0
+ },
+ "effect": {
+  "focus_after": 2,
+  "focus_before": 2,
+  "focus_changed": false,
+  "summary_changed": true,
+  "summary_checked": true,
+  "summary_detail": {
+   "interactive_count_after": 249,
+   "interactive_count_before": 246,
+   "names_added": [
+    "AiPrice(AliPrice) Price Tracker",
+    "Auto Tab Discard (suspend)",
+    "Some URLs are restricted by your browser or a setting!",
+    "Take Webpage Screenshots Entirely - FireShot",
+    "Zoom: 75%"
+   ],
+   "names_removed": [
+    "AI Chat to PDF\nHas access to this site",
+    "AiPrice(AliPrice) Price Tracker\nWants access to this site",
+    "ExportThisCookie\nHas access to this site",
+    "Mobile View Switcher\nHas access to this site",
+    "Web Page Downloader\nHas access to this site"
+   ],
+   "texts_changed": true
+  },
+  "windows_added": [],
+  "windows_removed": []
+ },
+ "note": "efecto observado tras el click (ver effect)",
+ "ok": true,
+ "verified": true,
+ "via": "ydotool mousemove -a 289,40 (escala 2.00) + click left",
+ "window_id": 2,
+ "x": 289,
+ "y": 40
+}

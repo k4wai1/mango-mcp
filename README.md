@@ -189,6 +189,11 @@ Verificado:
 - Brave: árbol real, 297 elementos, `press` en `New Tab` → pestaña nueva.
   Flujo Jev autónomo completo (`logs/calc-jev/brave-newtab-flow.json`):
   plan 0.99 → choose 1.0 → invoke true → verify noul 0.83.
+- `click_at` con atribución de efecto (`logs/calc-accessible/clickat-verified.json`):
+  `verified:true` — coordenadas desde geometría AT-SPI, autocalibración 2x
+  (aterriza a 1px), click izquierdo `0xC0`, pestaña nueva 2→3 en el árbol.
+  Sin efecto observable → `verified:false` honesto (detecta clicks en tags
+  ocultos: no hay falsos positivos).
 - Calculadora: `2+3=` por `send_keys` en gnome-calculator → display `5`
   (confirmación visual humana; el árbol no expone el display).
 - `ydotoold` como servicio systemd (ver AGENTS.md).
