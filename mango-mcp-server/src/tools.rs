@@ -97,6 +97,30 @@ pub struct ProgressArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveToTagArgs {
+    pub window_id: i64,
+    /// índice de tag 1-based (1..=9)
+    pub tag: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwitchTagArgs {
+    /// índice de tag 1-based (1..=9)
+    pub tag: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FullscreenArgs {
+    pub window_id: i64,
+    pub fullscreen: bool,
+}
+
+/// Tags activos (vacío si mmsg falla; el llamante decide).
+async fn active_tags() -> Vec<i64> {
+    crate::mangowc_ipc::active_tags_raw().await.unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct AskJevArgs {
     /// contexto de la tarea (string u objeto). Se inyecta `desktop` automáticamente.
     pub state: Value,
@@ -358,7 +382,88 @@ impl MangoMcp {
         }
         state::mark_focused(&self.state, a.window_id).await;
         let focused = crate::mangowc_ipc::get_focused_raw().await.map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        Ok(CallToolResult::structured(serde_json::json!({"ok": true, "focused": focused})))
+        let verified = focused
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|x| x.as_i64())
+            == Some(a.window_id);
+        Ok(CallToolResult::structured(serde_json::json!({"ok": true, "focused": focused, "verified": verified})))
+    }
+
+    #[tool(description = "Mueve una ventana al tag indicado (1-9) vía `mmsg dispatch tag,<n>`. Verifica con get client.")]
+    async fn move_to_tag(
+        &self,
+        Parameters(a): Parameters<MoveToTagArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if resolve_window(a.window_id).await.is_err() {
+            return Ok(CallToolResult::structured(serde_json::json!({
+                "ok": false, "window_id": a.window_id,
+                "reason": "window_not_found", "can_continue": false,
+            })));
+        }
+        if let Err(e) = crate::mangowc_ipc::move_to_tag_raw(a.window_id, a.tag).await {
+            return Ok(CallToolResult::structured(serde_json::json!({
+                "ok": false, "window_id": a.window_id,
+                "reason": "move_failed", "detail": e.to_string(),
+            })));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let tags = crate::mangowc_ipc::get_client_raw(a.window_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.get("tags").cloned());
+        let verified = tags
+            .as_ref()
+            .and_then(|t| t.as_array())
+            .map(|arr| arr.iter().any(|x| x.as_u64() == Some(a.tag as u64)))
+            .unwrap_or(false);
+        Ok(CallToolResult::structured(serde_json::json!({
+            "ok": true, "window_id": a.window_id, "tag": a.tag,
+            "tags": tags, "verified": verified,
+        })))
+    }
+
+    #[tool(description = "Muestra el tag indicado (1-9) en el monitor enfocado vía `mmsg dispatch view,<n>`. Verifica con get all-monitors.")]
+    async fn switch_tag(
+        &self,
+        Parameters(a): Parameters<SwitchTagArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Err(e) = crate::mangowc_ipc::view_tag_raw(a.tag).await {
+            return Ok(CallToolResult::structured(serde_json::json!({
+                "ok": false, "tag": a.tag,
+                "reason": "switch_failed", "detail": e.to_string(),
+            })));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let active = active_tags().await;
+        let verified = active.contains(&(a.tag as i64));
+        Ok(CallToolResult::structured(serde_json::json!({
+            "ok": true, "tag": a.tag, "active_tags": active, "verified": verified,
+        })))
+    }
+
+    #[tool(description = "Pantalla completa sí/no de forma idempotente (solo hace toggle si hace falta). Verifica con get client.")]
+    async fn set_fullscreen(
+        &self,
+        Parameters(a): Parameters<FullscreenArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if resolve_window(a.window_id).await.is_err() {
+            return Ok(CallToolResult::structured(serde_json::json!({
+                "ok": false, "window_id": a.window_id,
+                "reason": "window_not_found", "can_continue": false,
+            })));
+        }
+        match crate::mangowc_ipc::set_fullscreen_raw(a.window_id, a.fullscreen).await {
+            Ok(fin) => Ok(CallToolResult::structured(serde_json::json!({
+                "ok": true, "window_id": a.window_id,
+                "requested": a.fullscreen, "fullscreen": fin, "verified": fin == a.fullscreen,
+            }))),
+            Err(e) => Ok(CallToolResult::structured(serde_json::json!({
+                "ok": false, "window_id": a.window_id,
+                "reason": "fullscreen_failed", "detail": e.to_string(),
+            }))),
+        }
     }
 
     #[tool(description = "Devuelve la ventana actualmente enfocada (o null).")]
