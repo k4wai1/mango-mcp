@@ -1,70 +1,48 @@
 # mango-mcp-server — MCP para MangoWC + Jev
 
-Servidor MCP en Rust que controla MangoWC (compositor Wayland, wlroots) y delega decisiones a Jev (TypeSafe System One) vía OpenRouter. Pensado para VPS Debian 12 headless sin GPU.
+Servidor MCP en Rust que controla MangoWC (compositor Wayland, wlroots) y delega decisiones a Jev (TypeSafe System One) vía OpenRouter. Corre dentro de una sesión MangoWC viva y expone ventanas, accesibilidad (AT-SPI) y entrada por MCP.
 
-Todo vive en `~/mango-mcp/` del VPS para no ensuciar el home.
+El repo es autocontenido: el servidor vive en `mango-mcp-server/`, las fuentes vendored del compositor en `src/` (solo referencia, no hace falta recompilar si el sistema ya trae MangoWC).
 
-## Arranque rápido (VPS)
+## Arranque rápido (sesión MangoWC viva)
 
 ```bash
-cd ~/mango-mcp
-# 1) root una sola vez (pégalo tú con tu password sudo):
-sudo ./setup.sh root
+cd mango-mcp  # raíz del repo
+# 1) key de Jev (nunca en git; ver .env.example):
+cp .env.example .env  # y pon tu OPENROUTER_API_KEY
+chmod 600 .env
 
-# 2) como kirara (sin sudo): wayland 1.26 + drm 2.4.134 + wayland-protocols 1.49
-#    + pixman 0.46.4 + xkbcommon 1.12.4 + libinput 1.31.3 + libdisplay-info
-#    + wlroots 0.20.2 + scenefx 0.5 + mangowc (todo en ~/.local)
-./setup.sh user
-. ~/mango-mcp/env.sh  # PATH, LD_LIBRARY_PATH, PKG_CONFIG_PATH, XDG_RUNTIME_DIR, WLR_* headless
+# 2) dependencias de accesibilidad + entrada (Debian):
+sudo apt install -y at-spi2-core python3-pyatspi wtype ydotool wl-clipboard
+# ydotoold como root (ver AGENTS.md: servicio systemd)
 
-# 3) key de Jev (solo en el VPS, nunca en git/chat):
-echo 'OPENROUTER_API_KEY=sk-or-v1-...' > ~/mango-mcp/.env
-chmod 600 ~/mango-mcp/.env
-
-# 4) compilar servidor
-cd ~/mango-mcp/mango-mcp-server
+# 3) compilar servidor (CARGO_BUILD_JOBS=1 en máquinas pequeñas)
+cd mango-mcp-server
 CARGO_BUILD_JOBS=1 cargo build --release
 
-# 5) arrancar (puerto derivado si no se setea PORT)
+# 4) arrancar (MANGO_INSTANCE_SIGNATURE ya lo exporta el compositor;
+#    puerto derivado timestamp_ms%10000+50000 si no se setea PORT)
 PORT=51234 ./target/release/mango-mcp-server
-# o: ./target/release/mango-mcp-server  (imprime PORT=5xxxx calculado como timestamp_ms%10000+50000)
+# o: ./start-mcp.sh 51234
 
-# 6) checks
+# 5) checks
 curl http://127.0.0.1:$PORT/health
 curl -N http://127.0.0.1:$PORT/sse
 ```
 
-## Headless MangoWC — LIMITACIÓN CONOCIDA en este VPS (2026-09-27)
+`setup.sh user` compila MangoWC + wlroots + scenefx desde `src/` (solo si tu
+sistema no los trae; ver AGENTS.md para versiones).
 
-`mango` + `mmsg` compilan e instalan OK, pero el compositor **no arranca** en este
-VPS concreto:
+## Nota histórica: headless sin GPU (2026-09-27)
 
-- GPU: Cirrus Logic GD 5446 emulada, `/dev/dri` solo tiene `card0` (sin
-  `renderD128`, sin render node) y `kirara` no está en el grupo `video`.
-- `WLR_RENDERER_FORCE_SOFTWARE=1` logra EGL surfaceless con swrast (Mesa 22.3),
-  pero `scenefx fx_renderer` exige `EGL_EXT_image_dma_buf_import` y el swrast de
-  Mesa 22.3 no la expone → `Failed to create the FX renderer`.
-- Vías de salida (no probadas aquí): VPS con GPU/virtio-gpu real, Mesa más nuevo
-  (trixie/backports ≥24.x cuyo swrast sí importa dma-buf), o `vkms` con root.
-  En tu PC con MangoWC real funciona directo.
+El proyecto nació contra un servidor sin render node, donde MangoWC no
+arranca (`scenefx fx_renderer` exige `EGL_EXT_image_dma_buf_import` y el
+swrast viejo no la expone). Todo lo verificado abajo es contra compositor
+vivo; el modo headless queda como vía no verificada.
 
-Intento de arranque (referencia, falla en `couldn't create renderer`):
-```bash
-. ~/mango-mcp/env.sh
-export WLR_RENDERER_FORCE_SOFTWARE=1
-mango &
-sleep 2
-mmsg get version          # connection refused: el compositor murió
-mmsg get all-clients
-mmsg get focusing-client
-WAYLAND_DISPLAY=wayland-1 foot &
-```
-
-NOTA xwayland: `mangowc` se compiló con `-Dxwayland=disabled` porque el wlroots
-local se configuró sin X (faltaba `xcb-xkb` en ese momento). Para reactivarlo:
-`sudo apt install -y libxcb-xkb-dev libxcb-errors-dev`, borra
-`src/wlroots/build` + `~/.local/{include/wlroots-0.20,lib/libwlroots*,lib/pkgconfig/wlroots*}`,
-cambia `-Dxwayland=disabled` en `setup.sh` y relanza `./setup.sh user`.
+NOTA xwayland: si compilas mangowc desde `src/` y tu wlroots no trae X,
+usa `-Dxwayland=disabled` en `setup.sh` (necesitarías `libxcb-xkb-dev` +
+`libxcb-errors-dev` para reactivarlo).
 
 ## Tools MCP (`POST /mcp`, Streamable HTTP; debug `GET /sse`)
 
@@ -86,18 +64,18 @@ Ejemplo `ask_jev`:
 }
 ```
 
-## opencode.json (remoto)
+## opencode.json (local)
 
 ```json
 {
   "mcp": {
-    "mango": {"type": "remote", "url": "http://107.173.248.231:51234/mcp"}
+    "mango": {"type": "remote", "url": "http://127.0.0.1:51234/mcp"}
   }
 }
 ```
 Ajusta el puerto al impreso (`PORT=...`). Para SSE debug usa `/sse`.
 
-## Matriz verificada (2026-09-27, VPS sin compositor vivo)
+## Matriz inicial (sin compositor, histórica)
 
 - `GET /health` → `mango-mcp-server ok` ✓
 - `GET /sse` → evento `info` con `mcp_path:/mcp` ✓
@@ -109,25 +87,23 @@ Ajusta el puerto al impreso (`PORT=...`). Para SSE debug usa `/sse`.
   (sin crash; con `PATH` correcto responde `MANGO_INSTANCE_SIGNATURE is not set`) ✓
 - `cargo test` ok, `cargo clippy --all-targets -- -D warnings` limpio ✓
 - `mango`/`mmsg` instalados en `~/.local/bin`, `mmsg --help` OK ✓
-- Pendiente (requiere compositor vivo o key): `focus_window` contra ventana real,
-  `ask_jev` contra OpenRouter con `OPENROUTER_API_KEY` real.
+- Los pendientes de entonces (`focus_window` real, `ask_jev` con key) se
+  resolvieron en la verificación local (ver abajo).
 
 ## Verificación local (2026-09-27, laptop Debian 13 + MangoWC 0.14.4)
 
 Entorno: sesión `wayland` (`wayland-0`, `XDG_CURRENT_DESKTOP=mango`),
-Intel HD 2000 con Mesa 25.0.7 acelerado, `/dev/dri/card0 + renderD128`
-(el VPS no tenía render node). `mango 0.14.4` ya instalado en
-`/usr/local/bin` (wlroots 0.19 + scenefx 0.4). **No se recompiló
-MangoWC ni Mesa**: se trabaja contra el compositor vivo de la sesión.
+Intel HD 2000 con Mesa 25.0.7 acelerado, `/dev/dri/card0 + renderD128`.
+`mango 0.14.4` ya instalado en `/usr/local/bin` (wlroots 0.19 + scenefx 0.4).
+**No se recompiló MangoWC ni Mesa**: se trabaja contra el compositor vivo
+de la sesión.
 
-### Diferencias VPS vs local
+### Compatibilidad mmsg 0.14.4 vs 0.17.3
 
-| Aspecto | VPS (Debian 12) | Local (Debian 13) |
+| Aspecto | 0.17.3 (fuentes en `src/`) | 0.14.4 (binario de sistema) |
 |---|---|---|
-| MangoWC | 0.17.3 (compilado, `~/.local`) | 0.14.4 (`/usr/local/bin`, preinstalado) |
+| MangoWC | compilado contra wlroots 0.20 + scenefx 0.5 | preinstalado, wlroots 0.19 + scenefx 0.4 |
 | `get all-clients` | array JSON pelado | objeto `{"clients":[...]}` (ver fix) |
-| GPU / render node | Cirrus, sin renderD128 → fx_renderer muere | Intel + renderD128, compositor vivo |
-| Mesa | 22.3 (luego 25 en `/opt`) | 25.0.7 del sistema (no tocar) |
 | Servidor MCP | verificado sin compositor | verificado contra compositor vivo |
 
 ### Fix de compatibilidad 0.14.4 (`mango-mcp-server/src/mangowc_ipc.rs`)
@@ -142,7 +118,7 @@ MangoWC ni Mesa**: se trabaja contra el compositor vivo de la sesión.
 ### Arranque local (dentro de la sesión Mango, sin TTY ni anidado)
 
 ```bash
-cd /home/luis/Mango-mcp
+cd mango-mcp  # raíz del repo
 set -a; . ./.env; set +a          # OPENROUTER_API_KEY (chmod 600, no commitear)
 export PORT=51234                 # si no, puerto derivado timestamp_ms%10000+50000
 export MANGO_INSTANCE_SIGNATURE=/run/user/1000/mango-*.sock  # ya lo pone el compositor
