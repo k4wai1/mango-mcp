@@ -1,0 +1,31 @@
+{
+ "jsonrpc": "2.0",
+ "id": 101,
+ "method": "tools/call",
+ "params": {
+  "name": "ask_jev",
+  "arguments": {
+   "state": "Ventanas: foot(activa), brave, kitty, pcmanfm, protonvpn. Foco actual: foot (id 22). Tiempo activa foot: 8s",
+   "questions": {
+    "pick_window": {
+     "type": "choice",
+     "instructions": "Which window should be focused to continue coding work?",
+     "criteria": {
+      "foot": "Terminal",
+      "brave": "Browser",
+      "kitty": "Terminal with agent",
+      "pcmanfm": "File manager"
+     }
+    },
+    "is_urgent": {
+     "type": "noul",
+     "instructions": "The task requires immediate action",
+     "criteria": {
+      "true": "Explicit urgency",
+      "false": "No urgency expressed"
+     }
+    }
+   }
+  }
+ }
+}

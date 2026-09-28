@@ -1,0 +1,39 @@
+{
+ "Two": {
+  "accessible": false,
+  "app_id": "org.kde.kcalc",
+  "can_continue": false,
+  "detail": "la app sali\u00f3 del bus durante la lectura",
+  "reason": "invoke_failed",
+  "source": "atspi",
+  "window_id": 41
+ },
+ "Add": {
+  "accessible": false,
+  "can_continue": false,
+  "detail": "window_not_found: no hay ventana con id=41",
+  "reason": "window_not_found",
+  "window_id": 41
+ },
+ "Three": {
+  "accessible": false,
+  "can_continue": false,
+  "detail": "window_not_found: no hay ventana con id=41",
+  "reason": "window_not_found",
+  "window_id": 41
+ },
+ "Equals": {
+  "accessible": false,
+  "can_continue": false,
+  "detail": "window_not_found: no hay ventana con id=41",
+  "reason": "window_not_found",
+  "window_id": 41
+ },
+ "final": {
+  "accessible": false,
+  "can_continue": false,
+  "detail": "window_not_found: no hay ventana con id=41",
+  "reason": "window_not_found",
+  "window_id": 41
+ }
+}
