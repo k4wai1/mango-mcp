@@ -1,0 +1,9 @@
+{
+ "accessible": false,
+ "app_id": "org.kde.kcalc",
+ "can_continue": false,
+ "detail": "la app sali\u00f3 del bus durante la lectura",
+ "reason": "application_not_in_atspi_bus",
+ "source": "atspi",
+ "window_id": 38
+}

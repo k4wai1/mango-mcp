@@ -1,0 +1,23 @@
+{
+ "actions": [
+  "press",
+  "showContextMenu"
+ ],
+ "description": "New tab",
+ "geometry": {
+  "h": 40,
+  "w": 28,
+  "x": 265,
+  "y": 10
+ },
+ "name": "New Tab",
+ "role": "button",
+ "state": [
+  "Enabled",
+  "Focusable",
+  "Sensitive",
+  "Showing",
+  "Visible"
+ ],
+ "text": "New Tab"
+}

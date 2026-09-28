@@ -1,0 +1,6 @@
+.env
+.env.local
+mango-mcp-server/target/
+src/*/build/
+*.o
+*.log
