@@ -180,10 +180,13 @@ coste $0.0000486, 1157 in / 69 out; el servidor lo reenvía en
 ## Pivote a accesibilidad pura (2026-09-27, noche — local)
 
 AT-SPI es la única fuente de lectura. Sin OCR, sin screenshots.
-15 tools: las 6 anteriores + `get_window_content`,
-`get_accessible_tree_summary`, `invoke_accessible_action`, `send_keys`
-(wtype→ydotool), `click_at` (ydotool, último recurso), `get_window_text`,
-`ask_jev_plan`, `ask_jev_verify`, `ask_jev_choose_element`.
+18 tools: ventanas (`list_windows`, `focus_window`, `move_to_tag`,
+`switch_tag`, `set_fullscreen`, …) + AT-SPI (`get_window_content`,
+`get_accessible_tree_summary`, `invoke_accessible_action`, `get_window_text`)
++ entrada (`send_keys`, `click_at` verificado a efecto) + Jev
+(`ask_jev`, `ask_jev_plan`, `ask_jev_verify`, `ask_jev_choose_element`).
+Flujo verificado: Brave a tag 3 en fullscreen solo con tools MCP
+(`logs/brave-tag3-fullscreen.json`).
 
 Verificado:
 - Brave: árbol real, 297 elementos, `press` en `New Tab` → pestaña nueva.

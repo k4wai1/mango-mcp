@@ -111,6 +111,22 @@ pub async fn cursor_pos() -> Result<(f64, f64)> {
     Ok((x, y))
 }
 
+/// Tags activos del primer monitor (`get all-monitors` → `active_tags`).
+pub async fn active_tags_raw() -> Result<Vec<i64>> {
+    let s = try_many(vec![vec!["get".into(), "all-monitors".into()]]).await?;
+    let v: Value =
+        serde_json::from_str(&s).context("mmsg get all-monitors no devolvió JSON")?;
+    let tags = v
+        .get("monitors")
+        .and_then(|m| m.as_array())
+        .and_then(|m| m.first())
+        .and_then(|m| m.get("active_tags"))
+        .and_then(|t| t.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+        .unwrap_or_default();
+    Ok(tags)
+}
+
 /// Localiza una ventana por id y devuelve (pid, appid, title).
 /// Error honesto si no existe (el agente no debe inventar ids).
 pub async fn find_window(id: i64) -> Result<(i64, String, String)> {
@@ -142,6 +158,65 @@ pub async fn focus_window_raw(id: i64) -> Result<()> {
     ])
     .await
     .map(|_| ())
+}
+
+fn check_tag(tag: u32) -> Result<()> {
+    if (1..=9).contains(&tag) {
+        Ok(())
+    } else {
+        anyhow::bail!("invalid_tag: {tag} (usa 1..=9)")
+    }
+}
+
+/// Mueve una ventana al tag indicado (índice 1-based; mmsg lo pasa a máscara).
+/// Verificado por el llamante con `get client <id>` (campo `tags`).
+pub async fn move_to_tag_raw(id: i64, tag: u32) -> Result<()> {
+    check_tag(tag)?;
+    try_many(vec![vec![
+        "dispatch".into(),
+        format!("tag,{tag}"),
+        format!("client,{id}"),
+    ]])
+    .await
+    .map(|_| ())
+}
+
+/// Muestra el tag indicado en el monitor enfocado.
+/// Verificado por el llamante con `get all-monitors` (campo `active_tags`).
+pub async fn view_tag_raw(tag: u32) -> Result<()> {
+    check_tag(tag)?;
+    try_many(vec![vec!["dispatch".into(), format!("view,{tag}")]])
+        .await
+        .map(|_| ())
+}
+
+/// Pone o quita pantalla completa de forma idempotente: lee el estado y
+/// solo hace toggle si hace falta. Devuelve el estado final.
+pub async fn set_fullscreen_raw(id: i64, fullscreen: bool) -> Result<bool> {
+    let cur = get_client_raw(id)
+        .await?
+        .and_then(|v| {
+            v.get("is_fullscreen")
+                .and_then(|x| x.as_bool())
+        })
+        .unwrap_or(false);
+    if cur != fullscreen {
+        try_many(vec![vec![
+            "dispatch".into(),
+            "togglefullscreen".into(),
+            format!("client,{id}"),
+        ]])
+        .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    let fin = get_client_raw(id)
+        .await?
+        .and_then(|v| {
+            v.get("is_fullscreen")
+                .and_then(|x| x.as_bool())
+        })
+        .unwrap_or(false);
+    Ok(fin)
 }
 
 /// Hilo de watch: `mmsg watch focusing-client` emite un JSON por línea.

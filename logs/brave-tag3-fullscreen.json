@@ -1,0 +1,64 @@
+{
+ "brave": {
+  "app_id": "brave-browser",
+  "focused": false,
+  "id": 2,
+  "monitor": "LVDS-1",
+  "pid": 1499,
+  "title": "Nombre para capa personalizaci\u00f3n - DeepSeek - Brave"
+ },
+ "focus": {
+  "focused": {
+   "appid": "kitty",
+   "height": 580,
+   "id": 1,
+   "is_fakefullscreen": false,
+   "is_floating": false,
+   "is_focused": true,
+   "is_fullscreen": false,
+   "is_global": false,
+   "is_maximized": true,
+   "is_minimized": false,
+   "is_namedscratchpad": false,
+   "is_overlay": false,
+   "is_scratchpad": false,
+   "is_unglobal": false,
+   "is_urgent": false,
+   "monitor": "LVDS-1",
+   "pid": 1500,
+   "scroller_proportion": 0.800000011920929,
+   "tags": [
+    1
+   ],
+   "title": "OC | Continuaci\u00f3n local Mango-MCP",
+   "width": 1004,
+   "x": 10,
+   "y": 10
+  },
+  "ok": true
+ },
+ "move": {
+  "ok": true,
+  "tag": 3,
+  "tags": [
+   3
+  ],
+  "verified": true,
+  "window_id": 2
+ },
+ "view": {
+  "active_tags": [
+   3
+  ],
+  "ok": true,
+  "tag": 3,
+  "verified": true
+ },
+ "fs": {
+  "fullscreen": true,
+  "ok": true,
+  "requested": true,
+  "verified": true,
+  "window_id": 2
+ }
+}

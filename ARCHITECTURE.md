@@ -63,9 +63,10 @@ Authorization: Bearer $OPENROUTER_API_KEY
 - Respuesta se reenvía tal cual + `confidence` extraído. Nunca inventa opciones (Jev no genera texto).
 - Inyecta siempre `desktop` (ventanas, foco, tiempos) en `state`.
 
-## 7. Tools MCP (rmcp #[tool], 15 en total)
-Ventanas (mmsg): `list_windows`, `focus_window`, `get_focused_window`,
-`get_window_progress`, `get_desktop_state`.
+## 7. Tools MCP (rmcp #[tool], 18 en total)
+Ventanas (mmsg): `list_windows`, `focus_window` (+`verified`), `get_focused_window`,
+`get_window_progress`, `get_desktop_state`, `move_to_tag`, `switch_tag`,
+`set_fullscreen` (idempotente, las tres con verificación).
 Accesibilidad (AT-SPI, ver `atspi_reader.rs`): `get_window_content`,
 `get_accessible_tree_summary`, `invoke_accessible_action`, `get_window_text`.
 Entrada (ver `input.rs`): `send_keys` (wtype→ydotool), `click_at` (ydotool,

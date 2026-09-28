@@ -24,6 +24,21 @@
   sin coordenadas) > `send_keys` (wtype) > `click_at` (ydotool, último
   recurso, documentar por qué en cada uso).
 
+## Flujo verificado: Brave a tag 3 en fullscreen (2026-09-27)
+
+Flujo típico de agente, ejecutado entero por MCP (`logs/brave-tag3-fullscreen.json`):
+`list_windows` → Brave id 2 → `focus_window(2)` → `move_to_tag(2,3)`
+→ `switch_tag(3)` → `set_fullscreen(2,true)`. Todo `verified:true` salvo
+el foco entre tags (quirk 0.14.4: `focusid` no conmuta; `focus_window`
+ahora devuelve `verified` explícito en vez de `ok` a ciegas).
+- `move_to_tag(id, n)`: `dispatch tag,<n> client,<id>` (n = índice 1..9,
+  mmsg lo pasa a máscara). Verifica con `tags` de `get client`.
+- `switch_tag(n)`: `dispatch view,<n>`. Verifica con `active_tags`.
+- `set_fullscreen(id, bool)`: idempotente (lee `is_fullscreen`, solo hace
+  `togglefullscreen` si hace falta). Verifica releyendo.
+- Sintaxis vieja (`mmsg -s -c/-t/-d`) descartada: en 0.14.4 devuelve
+  `{"error":"unknown command"}` con exit 0. Solo sintaxis nueva.
+
 ## Flujo canónico end-to-end (el agente lo sigue al pie de la letra)
 
 ```
