@@ -100,7 +100,8 @@ def main():
     got = wait_until(lambda: os.path.exists(FOOT_A) and "e2e typing" in open(FOOT_A).read(), 5)
     check(bool(got), "typed text arrived in footA")
 
-    check("error" not in mcp.tool("window_action", id=b["id"], action="move", x=800, y=400),
+    check("error" not in mcp.tool("window_action", id=b["id"], action="move", x=800, y=400,
+                                  clamp=False),
           "move footB")
     check("error" not in mcp.tool("window_action", id=b["id"], action="resize",
                                   width=400, height=300), "resize footB")

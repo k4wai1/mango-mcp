@@ -3,7 +3,7 @@ package main
 func (s *Server) registerMouseTools() {
 	s.add(&Tool{
 		Name:        "mouse_move",
-		Description: "Move the pointer to global (x,y), or to a window_id (optionally relative to its top-left).",
+		Description: "Move the pointer to global (x,y). With window_id, (x,y) are pixels in the last capture_screen of that window and are auto-scaled to the window; if that window was never captured they are logical offsets from its top-left.",
 		InputSchema: schema(map[string]any{
 			"x":         map[string]any{"type": "integer"},
 			"y":         map[string]any{"type": "integer"},
@@ -16,6 +16,7 @@ func (s *Server) registerMouseTools() {
 					params[k] = v
 				}
 			}
+			s.applyCaptureScale(params, "x", "y")
 			m, err := s.agent.CallMap("input_mouse", params)
 			if err != nil {
 				return ToolResult{}, err
@@ -25,13 +26,13 @@ func (s *Server) registerMouseTools() {
 	})
 	s.add(&Tool{
 		Name:        "mouse_click",
-		Description: "Click left/right/middle (single, double or triple) at (x,y) or window_id. Defaults to the current cursor position.",
+		Description: "Click left/right/middle (single, double or triple) at global (x,y) or at the current cursor. With window_id, (x,y) are pixels in the last capture_screen of that window and are auto-scaled; if never captured they are logical offsets from its top-left.",
 		InputSchema: schema(map[string]any{
-			"button":    map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}},
+			"button":      map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}},
 			"action_type": map[string]any{"type": "string", "enum": []string{"press", "release", "click", "double", "triple"}},
-			"x":         map[string]any{"type": "integer"},
-			"y":         map[string]any{"type": "integer"},
-			"window_id": map[string]any{"type": "integer"},
+			"x":           map[string]any{"type": "integer"},
+			"y":           map[string]any{"type": "integer"},
+			"window_id":   map[string]any{"type": "integer"},
 		}),
 		Handler: func(args map[string]any) (ToolResult, error) {
 			params := map[string]any{"action": "button"}
@@ -40,6 +41,7 @@ func (s *Server) registerMouseTools() {
 					params[k] = v
 				}
 			}
+			s.applyCaptureScale(params, "x", "y")
 			m, err := s.agent.CallMap("input_mouse", params)
 			if err != nil {
 				return ToolResult{}, err
@@ -73,7 +75,7 @@ func (s *Server) registerMouseTools() {
 	})
 	s.add(&Tool{
 		Name:        "mouse_scroll",
-		Description: "Scroll vertically (dy) and/or horizontally (dx) at (x,y), window_id or the current cursor.",
+		Description: "Scroll vertically (dy) and/or horizontally (dx) at global (x,y), at the current cursor, or at window_id. With window_id, (x,y) are pixels in the last capture_screen of that window and are auto-scaled.",
 		InputSchema: schema(map[string]any{
 			"dx":        map[string]any{"type": "number"},
 			"dy":        map[string]any{"type": "number"},
@@ -88,6 +90,7 @@ func (s *Server) registerMouseTools() {
 					params[k] = v
 				}
 			}
+			s.applyCaptureScale(params, "x", "y")
 			m, err := s.agent.CallMap("input_mouse", params)
 			if err != nil {
 				return ToolResult{}, err

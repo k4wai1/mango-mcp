@@ -3,7 +3,7 @@ package main
 func (s *Server) registerA11y() {
 	s.add(&Tool{
 		Name:        "get_ui_tree",
-		Description: "Query AT-SPI2 for a window and return interactive elements (element_id, role, name, text, bounds, enabled).",
+		Description: "Query AT-SPI2 for a window and return interactive elements (element_id, role, name, text, bounds, enabled). Bounds are window-relative logical coordinates; click_element uses them with the window automatically.",
 		InputSchema: schema(map[string]any{
 			"window_id": map[string]any{"type": "integer"},
 			"max_depth": map[string]any{"type": "integer"},
