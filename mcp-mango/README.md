@@ -125,6 +125,23 @@ Generic MCP clients (Claude Desktop style):
 
 `capture_screen` supports `mode=full|region|window`, `max_width`,
 `format=webp|jpeg` and `quality`; locked windows are always painted black.
+`mode=window` raises/focuses the target first and forces a fresh scene commit,
+so overlapping or stale frames do not leak into the crop.
+
+Ergonomics added after real-app testing:
+
+- `press_keys` accepts a string (`"ctrl+c"`) or an array (`["ctrl","c"]`) and
+  normalizes common aliases (`Enter`→`Return`, `Esc`→`Escape`,
+  `Backspace`→`BackSpace`, `PgUp`/`PgDn`, `Win`/`Cmd`→`super`).
+- `wait_for` matches `appid` and `title_contains` by case-insensitive substring
+  (e.g. `appid="brave"` matches `brave-browser`).
+- `mouse_scroll` scales small deltas to whole wheel notches so terminals such
+  as Alacritty actually scroll.
+- `window_action move/resize` clamps floating geometry to the monitor by
+  default (`clamp:false` to opt out), keeping windows on screen.
+- `get_ui_tree`/`extract_text` report why AT-SPI2 failed (no bus vs. no matching
+  app, with the list of registered apps) and fall back to matching by
+  `appid`/title when the PID lookup misses.
 
 ## Headless end-to-end test
 

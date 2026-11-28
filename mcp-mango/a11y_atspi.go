@@ -140,7 +140,7 @@ func a11yRoleName(role uint32) string {
 	return fmt.Sprintf("role-%d", role)
 }
 
-func findApp(conn *dbus.Conn, pid int, title string) (a11yNode, bool) {
+func findApp(conn *dbus.Conn, pid int, title, appid string) (a11yNode, bool) {
 	root := a11yNode{service: "org.a11y.atspi.Registry", path: a11yRoot}
 	apps := a11yChildren(conn, root)
 	for _, app := range apps {
@@ -150,11 +150,25 @@ func findApp(conn *dbus.Conn, pid int, title string) (a11yNode, bool) {
 	}
 	for _, app := range apps {
 		name := a11yString(conn, app, "org.a11y.atspi.Accessible", "Name")
-		if title != "" && strings.Contains(strings.ToLower(name), strings.ToLower(title)) {
+		if title != "" && lowerContains(name, title) {
+			return app, true
+		}
+		if appid != "" && lowerContains(name, appid) {
 			return app, true
 		}
 	}
 	return a11yNode{}, false
+}
+
+func a11yAppNames(conn *dbus.Conn) []string {
+	root := a11yNode{service: "org.a11y.atspi.Registry", path: a11yRoot}
+	names := []string{}
+	for _, app := range a11yChildren(conn, root) {
+		if name := a11yString(conn, app, "org.a11y.atspi.Accessible", "Name"); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (s *Server) traverse(conn *dbus.Conn, n a11yNode, depth, maxDepth int, out *[]Element) {
@@ -185,14 +199,19 @@ func (s *Server) a11yElements(wid, maxDepth int) ([]Element, error) {
 		pid = int(f)
 	}
 	title, _ := win["title"].(string)
+	appid, _ := win["appid"].(string)
 	conn, err := openA11y()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	app, ok := findApp(conn, pid, title)
+	app, ok := findApp(conn, pid, title, appid)
 	if !ok {
-		return nil, fmt.Errorf("application not registered in AT-SPI")
+		names := a11yAppNames(conn)
+		if len(names) == 0 {
+			return nil, fmt.Errorf("AT-SPI registry exposed no applications: the accessibility bus looks disabled or unreachable (check DBUS_SESSION_BUS_ADDRESS/AT_SPI_BUS_ADDRESS and org.a11y.Status.IsEnabled)")
+		}
+		return nil, fmt.Errorf("no AT-SPI app matched pid=%d title=%q appid=%q; registered apps: %s", pid, title, appid, strings.Join(names, ", "))
 	}
 	out := []Element{}
 	s.traverse(conn, app, 0, maxDepth, &out)
