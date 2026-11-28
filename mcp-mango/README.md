@@ -11,7 +11,7 @@ computer-use tools to an LLM.
   a per-window `agent_locked` flag, the `toggle_agent_lock` keybinding and an
   optional `agentlockcolor` border.
 - `mcp-mango/` — Go MCP server (stdio JSON-RPC). It talks to the socket and
-  performs OCR, AT-SPI2, image resizing/compression and clipboard work only
+  performs AT-SPI2, image resizing/compression and clipboard work only
   when a tool is invoked.
 - `mcp-mango/test/e2e.sh` — headless end-to-end test (no GPU required).
 
@@ -82,9 +82,11 @@ cd mcp-mango
 go build -o mcp-mango .
 ```
 
-Optional runtime helpers are used only when a tool needs them: `tesseract`
-(OCR fallback), `cwebp` (WebP encoding), `wl-copy`/`wl-paste` (clipboard).
-A missing helper is reported in the tool result, never fatal.
+Optional runtime helpers are used only when a tool needs them: `cwebp`
+(WebP encoding) and `wl-copy`/`wl-paste` (clipboard). A missing helper is
+reported in the tool result, never fatal. Text extraction is AT-SPI2 only;
+when an app exposes no accessibility text, use `capture_screen` for
+multimodal vision.
 
 Register it with OpenCode in `~/.config/opencode/opencode.json`:
 

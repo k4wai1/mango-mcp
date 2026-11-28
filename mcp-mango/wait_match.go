@@ -30,7 +30,8 @@ func (s *Server) matchWindow(wid int, hasWid bool, title, appid, text string) (m
 		}
 		if text != "" {
 			if hasWid {
-				if ok, _ := s.ocrContains(id, text); !ok {
+				body, _ := s.a11yText(id)
+				if !lowerContains(body, text) {
 					continue
 				}
 			} else {

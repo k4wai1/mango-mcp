@@ -12,7 +12,7 @@ func (s *Server) registerA11y() {
 	})
 	s.add(&Tool{
 		Name:        "extract_text",
-		Description: "Extract visible text from a window (AT-SPI2 first, OCR fallback).",
+		Description: "Extract visible text from a window via AT-SPI2. If the app exposes no text, the result says so and suggests capture_screen for multimodal vision.",
 		InputSchema: schema(map[string]any{
 			"window_id": map[string]any{"type": "integer"},
 			"max_width": map[string]any{"type": "integer"},
@@ -29,7 +29,7 @@ func (s *Server) registerA11y() {
 	})
 	s.add(&Tool{
 		Name:        "find_and_click_text",
-		Description: "Find visible text in a window (AT-SPI2 or OCR) and click it.",
+		Description: "Find text in a window's AT-SPI2 tree and click it. If not found, the result says so and suggests capture_screen.",
 		InputSchema: schema(map[string]any{
 			"window_id": map[string]any{"type": "integer"},
 			"text":      map[string]any{"type": "string"},
