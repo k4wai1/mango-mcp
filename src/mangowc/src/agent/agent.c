@@ -254,6 +254,28 @@ static bool agent_locked_result(cJSON *resp, Client *c) {
 	return false;
 }
 
+/*
+ * Keep a floating window inside its monitor so an agent cannot push it off
+ * screen (which also breaks window captures that crop by monitor).
+ */
+static void agent_clamp_to_monitor(Client *c, struct wlr_box *box) {
+	if (!c->mon)
+		return;
+	struct wlr_box mon = c->mon->m;
+	if (box->width > mon.width)
+		box->width = mon.width;
+	if (box->height > mon.height)
+		box->height = mon.height;
+	if (box->x < mon.x)
+		box->x = mon.x;
+	if (box->y < mon.y)
+		box->y = mon.y;
+	if (box->x + box->width > mon.x + mon.width)
+		box->x = mon.x + mon.width - box->width;
+	if (box->y + box->height > mon.y + mon.height)
+		box->y = mon.y + mon.height - box->height;
+}
+
 static cJSON *agent_do_window_action(cJSON *params, cJSON *resp, bool *locked) {
 	int id = jint(params, "id", -1);
 	const char *action = jstr(params, "action");
@@ -295,6 +317,8 @@ static cJSON *agent_do_window_action(cJSON *params, cJSON *resp, bool *locked) {
 		struct wlr_box box = c->geom;
 		box.x = jint(params, "x", box.x);
 		box.y = jint(params, "y", box.y);
+		if (jbool(params, "clamp", true))
+			agent_clamp_to_monitor(c, &box);
 		c->float_geom = box;
 		resize(c, box, 1);
 	} else if (strcmp(action, "resize") == 0) {
@@ -307,6 +331,8 @@ static cJSON *agent_do_window_action(cJSON *params, cJSON *resp, bool *locked) {
 			box.width = 1;
 		if (box.height < 1)
 			box.height = 1;
+		if (jbool(params, "clamp", true))
+			agent_clamp_to_monitor(c, &box);
 		c->float_geom = box;
 		resize(c, box, 1);
 	} else if (strcmp(action, "move_to_tag") == 0) {
@@ -616,16 +642,41 @@ static cJSON *agent_do_input_mouse(cJSON *params, cJSON *resp) {
 		double dx = jnum(params, "dx", 0);
 		double dy = jnum(params, "dy", 0);
 		uint32_t t = agent_now_ms();
+		/* Clients such as Alacritty ignore sub-notch axis values.  Treat
+		 * small deltas as wheel notches and scale them to the conventional
+		 * 15 units per notch; larger deltas are passed through as pixels. */
 		if (dy != 0) {
+			int32_t disc;
+			double val;
+			if (fabs(dy) < 15.0) {
+				disc = (int32_t)llround(dy);
+				if (disc == 0)
+					disc = dy > 0 ? 1 : -1;
+				val = disc * 15.0;
+			} else {
+				disc = (int32_t)llround(dy / 15.0);
+				val = dy;
+			}
 			wlr_seat_pointer_notify_axis(
-				server.seat, t, WL_POINTER_AXIS_VERTICAL_SCROLL, dy,
-				(int32_t)lround(dy), WL_POINTER_AXIS_SOURCE_WHEEL,
+				server.seat, t, WL_POINTER_AXIS_VERTICAL_SCROLL, val, disc,
+				WL_POINTER_AXIS_SOURCE_WHEEL,
 				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
 		}
 		if (dx != 0) {
+			int32_t disc;
+			double val;
+			if (fabs(dx) < 15.0) {
+				disc = (int32_t)llround(dx);
+				if (disc == 0)
+					disc = dx > 0 ? 1 : -1;
+				val = disc * 15.0;
+			} else {
+				disc = (int32_t)llround(dx / 15.0);
+				val = dx;
+			}
 			wlr_seat_pointer_notify_axis(
-				server.seat, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, dx,
-				(int32_t)lround(dx), WL_POINTER_AXIS_SOURCE_WHEEL,
+				server.seat, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, val, disc,
+				WL_POINTER_AXIS_SOURCE_WHEEL,
 				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
 		}
 		wlr_seat_pointer_notify_frame(server.seat);
@@ -1023,6 +1074,10 @@ static bool agent_render_monitor(Monitor *m, uint8_t **out_pixels, int *out_w,
 	if (w <= 0 || h <= 0)
 		return false;
 
+	/* Force a fresh scene commit so a capture never reads a frame from
+	 * before a minimize, focus change or resize. */
+	wlr_scene_output_commit(m->scene_output, NULL);
+
 	const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(
 		server.renderer, WLR_BUFFER_CAP_DMABUF);
 	const struct wlr_drm_format *fmt =
@@ -1149,6 +1204,12 @@ static cJSON *agent_do_capture(cJSON *params, cJSON *resp) {
 		if (!m) {
 			agent_error(resp, "ERR_NO_WINDOW", "window has no monitor");
 			return NULL;
+		}
+		/* Raise/focus the window so overlapping floating windows do not
+		 * bleed into a window capture. */
+		if (!window->isfocusing) {
+			set_selected_monitor(m);
+			client_focus(window, 1);
 		}
 		double scale = m->wlr_output->scale;
 		cx = (int)lround((window->geom.x - m->m.x) * scale);
