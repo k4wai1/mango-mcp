@@ -1830,6 +1830,19 @@ int32_t toggle_maximize_screen(const Arg *arg) {
 	return 0;
 }
 
+int32_t toggle_agent_lock(const Arg *arg) {
+	if (!server.selected_monitor)
+		return 0;
+
+	Client *sel = arg->tc ? arg->tc : client_focus_top(server.selected_monitor);
+	if (!sel)
+		return 0;
+
+	sel->agent_locked = !sel->agent_locked;
+	client_update_border_color(sel);
+	return 0;
+}
+
 int32_t toggle_overlay(const Arg *arg) {
 	if (!server.selected_monitor)
 		return 0;

@@ -571,6 +571,7 @@ cJSON *build_client_json(Client *c) {
 	cJSON_AddBoolToObject(obj, "is_group", c->group_prev || c->group_next);
 	cJSON_AddBoolToObject(obj, "is_visible", c->mon && VISIBLEON(c, c->mon));
 	cJSON_AddBoolToObject(obj, "is_focused", c->isfocusing);
+	cJSON_AddBoolToObject(obj, "agent_locked", c->agent_locked);
 	cJSON_AddBoolToObject(obj, "is_fullscreen", c->isfullscreen);
 	cJSON_AddBoolToObject(obj, "is_floating", c->isfloating);
 	cJSON_AddBoolToObject(obj, "is_maximized", c->ismaximizescreen);

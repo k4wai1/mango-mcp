@@ -2,6 +2,7 @@
  * See LICENSE file for copyright and license details.
  */
 #include "mango/animation/common.h"
+#include "mango/agent/agent.h"
 #include "mango/common/log.h"
 #include "mango/common/server.h"
 #include "mango/common/util.h"
@@ -204,6 +205,7 @@ void cleanup(void) {
 	unset_activation_env();
 
 	ipc_cleanup();
+	agent_finish();
 	cleanup_listeners();
 #ifdef XWAYLAND
 	wlr_xwayland_destroy(server.xwayland);
@@ -333,6 +335,57 @@ cleanup:
 	free(env_unset_keys);
 }
 
+/* The FX renderer needs a DRM FD to allocate DMA-BUF buffers.  On a
+ * headless box without a render node (e.g. a VPS with only a dumb
+ * framebuffer) the surfaceless EGL context works but cannot provide
+ * buffers, so fall back to any DRM node we are allowed to open.  This
+ * keeps normal GPU setups untouched: if fx_renderer_create() already
+ * found a DRM FD we return it immediately. */
+static int open_drm_device(void) {
+	const char *env = getenv("MANGO_AGENT_DRM_DEVICE");
+	if (env && *env) {
+		return open(env, O_RDWR | O_CLOEXEC);
+	}
+
+	char path[64];
+	for (int i = 128; i < 192; i++) {
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd >= 0) {
+			return fd;
+		}
+	}
+	for (int i = 0; i < 16; i++) {
+		snprintf(path, sizeof(path), "/dev/dri/card%d", i);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd >= 0) {
+			return fd;
+		}
+	}
+	return -1;
+}
+
+static struct wlr_renderer *create_renderer(struct wlr_backend *backend) {
+	struct wlr_renderer *renderer = fx_renderer_create(backend);
+	if (renderer && wlr_renderer_get_drm_fd(renderer) >= 0) {
+		return renderer;
+	}
+
+	int fd = open_drm_device();
+	if (fd >= 0) {
+		struct wlr_renderer *drm_renderer = fx_renderer_create_with_drm_fd(fd);
+		close(fd);
+		if (drm_renderer) {
+			if (renderer) {
+				wlr_renderer_destroy(renderer);
+			}
+			return drm_renderer;
+		}
+	}
+
+	return renderer;
+}
+
 void run(char *startup_cmd, int readiness_fd) {
 	/* Add a Unix socket to the Wayland display. */
 	const char *socket = wl_display_add_socket_auto(server.display);
@@ -452,6 +505,7 @@ void setup(void) {
 	server.event_loop = wl_display_get_event_loop(server.display);
 
 	ipc_init(server.event_loop);
+	agent_init(server.event_loop);
 
 	server.tablet_manager = wlr_tablet_v2_create(server.display);
 	/* The backend is a wlroots feature which abstracts the underlying input
@@ -487,7 +541,7 @@ void setup(void) {
 							   &server.layers_wrap[LyrBlock]->node);
 
 	/* Create a renderer with the default implementation */
-	if (!(server.renderer = fx_renderer_create(server.backend)))
+	if (!(server.renderer = create_renderer(server.backend)))
 		die("couldn't create renderer");
 
 	if (server.renderer->features.input_color_transform) {
@@ -542,16 +596,23 @@ void setup(void) {
 	 * integrate it with wlr_scene. */
 	wlr_renderer_init_wl_shm(server.renderer, server.display);
 
-	if (wlr_renderer_get_texture_formats(server.renderer,
+	/* A renderer without a DRM FD (pure software/headless) cannot
+	 * create the linux-dmabuf global.  Keep shm-only operation instead
+	 * of passing NULL to the scene. */
+	drm_fd = wlr_renderer_get_drm_fd(server.renderer);
+	if (drm_fd >= 0 &&
+		wlr_renderer_get_texture_formats(server.renderer,
 										 WLR_BUFFER_CAP_DMABUF)) {
-		wlr_drm_create(server.display, server.renderer);
-		wlr_scene_set_linux_dmabuf_v1(server.scene,
-									  wlr_linux_dmabuf_v1_create_with_renderer(
-										  server.display, 4, server.renderer));
+		struct wlr_linux_dmabuf_v1 *linux_dmabuf =
+			wlr_linux_dmabuf_v1_create_with_renderer(server.display, 4,
+													 server.renderer);
+		if (linux_dmabuf) {
+			wlr_drm_create(server.display, server.renderer);
+			wlr_scene_set_linux_dmabuf_v1(server.scene, linux_dmabuf);
+		}
 	}
 
-	if (config.syncobj_enable &&
-		(drm_fd = wlr_renderer_get_drm_fd(server.renderer)) >= 0 &&
+	if (config.syncobj_enable && drm_fd >= 0 &&
 		server.renderer->features.timeline && server.backend->features.timeline)
 		wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, drm_fd);
 
@@ -812,6 +873,7 @@ void setup(void) {
 	wl_signal_add(&server.seat->events.start_drag, &server.start_drag_listener);
 
 	server.keyboard_group = keyboard_group_create();
+	update_seat_capabilities();
 	server.last_active_keyboard = server.keyboard_group->keyboard;
 	wl_list_init(&server.keyboard_group->destroy.link);
 

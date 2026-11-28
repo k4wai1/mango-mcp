@@ -1284,6 +1284,17 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 		} else {
 			convert_hex_to_rgba(config->overlaycolor, color);
 		}
+	} else if (strcmp(key, "agentlockcolor") == 0) {
+		int64_t color = parse_color(value);
+		if (color == -1) {
+			mango_error(false, WLR_ERROR,
+						"Invalid agentlockcolor "
+						"format: %s\n",
+						value);
+			return false;
+		} else {
+			convert_hex_to_rgba(config->agentlockcolor, color);
+		}
 	} else if (strcmp(key, "monitorrule") == 0) {
 		config->monitor_rules =
 			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
@@ -4312,6 +4323,10 @@ void set_value_default() {
 	config.overlaycolor[1] = 0xa5 / 255.0f;
 	config.overlaycolor[2] = 0x7c / 255.0f;
 	config.overlaycolor[3] = 1.0f;
+	config.agentlockcolor[0] = 0xe0 / 255.0f;
+	config.agentlockcolor[1] = 0x1b / 255.0f;
+	config.agentlockcolor[2] = 0x24 / 255.0f;
+	config.agentlockcolor[3] = 1.0f;
 }
 
 void set_default_key_bindings(Config *config) {
@@ -4968,6 +4983,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
 		func = switch_layout;
 	} else if (strcmp(func_name, "togglefloating") == 0) {
 		func = toggle_floating;
+	} else if (strcmp(func_name, "toggle_agent_lock") == 0 ||
+			   strcmp(func_name, "toggleagentlock") == 0) {
+		func = toggle_agent_lock;
 	} else if (strcmp(func_name, "togglefullscreen") == 0) {
 		func = toggle_fullscreen;
 	} else if (strcmp(func_name, "togglefakefullscreen") == 0) {

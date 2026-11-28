@@ -91,6 +91,18 @@ void update_seat_capabilities(void) {
 		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	if (seat_has_capability(WL_SEAT_CAPABILITY_TOUCH))
 		caps |= WL_SEAT_CAPABILITY_TOUCH;
+
+	/*
+	 * The compositor always owns a cursor and a keyboard group (they are
+	 * used for virtual/agent input and by the agent socket).  Advertise
+	 * them even on a headless box with no physical input devices so
+	 * clients can receive pointer/keyboard focus.
+	 */
+	if (server.cursor)
+		caps |= WL_SEAT_CAPABILITY_POINTER;
+	if (server.keyboard_group)
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+
 	wlr_seat_set_capabilities(server.seat, caps);
 }
 
