@@ -1,6 +1,35 @@
+# Secrets and local environment
 .env
-.env.local
-mango-mcp-server/target/
-src/*/build/
+.env.*
+
+# Go build output
+mcp-mango/mcp-mango
+
+# Compiled artifacts and build trees
+build/
+build-desktop/
+**/build/
+**/build-desktop/
 *.o
+*.so
+*.so.*
+*.a
+target/
+
+# Local logs, captures and scratch data
+logs/
 *.log
+*.ppm
+*.bak
+*.tmp
+
+# Local verification fixtures
+.test-tmp/
+mesa-24/
+mesa-dl/
+
+# Heavy vendored upstream checkouts: the compositor deliverable is the patch
+src/
+
+# Legacy Rust prototype kept only on the maintainer's machine
+mango-mcp-server/

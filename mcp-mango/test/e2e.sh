@@ -6,6 +6,17 @@ MANGO_BIN=${MANGO_BIN:-$ROOT/src/mangowc/build/mango}
 MMSG_BIN=${MMSG_BIN:-$ROOT/src/mangowc/build/mmsg}
 MCP_BIN=${MCP_BIN:-$ROOT/mcp-mango/mcp-mango}
 
+if [ ! -x "$MANGO_BIN" ]; then
+    MANGO_BIN=$(command -v mango || true)
+fi
+if [ ! -x "$MMSG_BIN" ]; then
+    MMSG_BIN=$(command -v mmsg || true)
+fi
+if [ ! -x "$MANGO_BIN" ]; then
+    echo "FAIL: set MANGO_BIN to a mango binary built with mango-agent-control.patch"
+    exit 1
+fi
+
 WORK=$(mktemp -d /tmp/mango-e2e.XXXXXX)
 RT=$WORK/runtime
 mkdir -p "$RT"
