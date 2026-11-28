@@ -1194,7 +1194,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
 
 float *get_border_color(Client *c) {
 
-	if (c->mon != server.selected_monitor) {
+	if (c->agent_locked) {
+		return config.agentlockcolor;
+	} else if (c->mon != server.selected_monitor) {
 		return config.bordercolor;
 	} else if (c->isurgent) {
 		return config.urgentcolor;

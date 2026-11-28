@@ -487,6 +487,7 @@ typedef struct {
 	float scratchpadcolor[4];
 	float globalcolor[4];
 	float overlaycolor[4];
+	float agentlockcolor[4];
 
 	int32_t log_level;
 	uint32_t capslock;

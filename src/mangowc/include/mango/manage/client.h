@@ -210,6 +210,10 @@ struct Client {
 	int32_t allow_shortcuts_inhibit;
 	float scroller_proportion_single;
 	bool isfocusing;
+	/* Set by the human via toggle_agent_lock.  The agent socket may never
+	 * clear this flag; it can only read it and must refuse to operate on
+	 * the window while it is set. */
+	bool agent_locked;
 	char jump_char;
 	MultiKeycode jump_keycodes;
 	bool enable_drop_area_draw;
