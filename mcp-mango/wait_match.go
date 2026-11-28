@@ -18,7 +18,7 @@ func (s *Server) matchWindow(wid int, hasWid bool, title, appid, text string) (m
 		}
 		if appid != "" {
 			a, _ := w["appid"].(string)
-			if a != appid {
+			if !lowerContains(a, appid) {
 				continue
 			}
 		}
