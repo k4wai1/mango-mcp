@@ -41,5 +41,57 @@ func (s *Server) captureScreen(args map[string]any) (ToolResult, error) {
 	if err != nil {
 		return ToolResult{}, err
 	}
-	return s.imageResult(im, res, args)
+
+	// Express the crop origin in global logical coordinates so callers can
+	// map image pixels back to the desktop even when the image was resized.
+	scale, monX, monY := 1.0, 0.0, 0.0
+	if st, err := s.agent.CallMap("get_state", nil); err == nil {
+		if mons, ok := st["monitors"].([]any); ok {
+			name, _ := res["monitor"].(string)
+			for _, mv := range mons {
+				m, _ := mv.(map[string]any)
+				if name != "" {
+					if n, _ := m["name"].(string); n != name {
+						continue
+					}
+				}
+				if f := toFloat(m["scale"]); f > 0 {
+					scale = f
+				}
+				monX = toFloat(m["x"])
+				monY = toFloat(m["y"])
+				break
+			}
+		}
+	}
+	origW, origH := int(toFloat(res["width"])), int(toFloat(res["height"]))
+	cropX, cropY := toFloat(res["x"]), toFloat(res["y"])
+	res["origin_x"] = monX + cropX/scale
+	res["origin_y"] = monY + cropY/scale
+	res["original_w"] = origW
+	res["original_h"] = origH
+	res["scale"] = scale
+
+	maxw := 1024
+	if v, ok := argInt(args, "max_width"); ok && v > 0 {
+		maxw = v
+	}
+	capW, capH := scaledDims(im.W, im.H, maxw)
+	res["captured_w"] = capW
+	res["captured_h"] = capH
+
+	out, err := s.imageResult(im, res, args)
+	if err != nil {
+		return ToolResult{}, err
+	}
+
+	// Remember how this window image maps to logical window coordinates so
+	// mouse_* with window_id can accept pixels straight from the capture.
+	if wid, ok := argInt(args, "window_id"); ok && wid >= 0 && capW > 0 && capH > 0 {
+		s.caps.store(wid, captureTransform{
+			scaleX: (float64(origW) / scale) / float64(capW),
+			scaleY: (float64(origH) / scale) / float64(capH),
+		})
+	}
+	return out, nil
 }

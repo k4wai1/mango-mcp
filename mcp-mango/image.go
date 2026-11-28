@@ -77,14 +77,22 @@ func (im *Image) rgba() *image.RGBA {
 	return rgba
 }
 
-func (im *Image) resizeMax(maxWidth int) *Image {
-	if maxWidth <= 0 || im.W <= maxWidth {
-		return im
+func scaledDims(w, h, maxWidth int) (int, int) {
+	if maxWidth <= 0 || w <= maxWidth {
+		return w, h
 	}
 	nw := maxWidth
-	nh := im.H * nw / im.W
+	nh := h * nw / w
 	if nh < 1 {
 		nh = 1
+	}
+	return nw, nh
+}
+
+func (im *Image) resizeMax(maxWidth int) *Image {
+	nw, nh := scaledDims(im.W, im.H, maxWidth)
+	if nw == im.W && nh == im.H {
+		return im
 	}
 	src := im.rgba()
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))

@@ -45,7 +45,7 @@ func (s *Server) clickElement(args map[string]any) (ToolResult, error) {
 	}
 	m, err := s.agent.CallMap("input_mouse", map[string]any{
 		"action": "button", "button": "left", "action_type": "click",
-		"x": el.X + el.W/2, "y": el.Y + el.H/2,
+		"window_id": el.window, "x": el.X + el.W/2, "y": el.Y + el.H/2,
 	})
 	if err != nil {
 		return ToolResult{}, err
@@ -62,7 +62,7 @@ func (s *Server) findAndClickText(args map[string]any) (ToolResult, error) {
 	if el, ok := s.a11yFind(wid, needle); ok {
 		m, err := s.agent.CallMap("input_mouse", map[string]any{
 			"action": "button", "button": "left", "action_type": "click",
-			"x": el.X + el.W/2, "y": el.Y + el.H/2,
+			"window_id": el.window, "x": el.X + el.W/2, "y": el.Y + el.H/2,
 		})
 		if err != nil {
 			return ToolResult{}, err

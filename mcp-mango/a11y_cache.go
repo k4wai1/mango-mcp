@@ -16,6 +16,7 @@ type Element struct {
 	H       int    `json:"height"`
 	Enabled bool   `json:"enabled"`
 
+	window  int
 	service string
 	path    string
 }

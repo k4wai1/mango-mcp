@@ -19,19 +19,20 @@ type ToolResult struct {
 }
 
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string                                        `json:"name"`
+	Description string                                        `json:"description"`
+	InputSchema map[string]any                                `json:"inputSchema"`
 	Handler     func(args map[string]any) (ToolResult, error) `json:"-"`
 }
 
 type Server struct {
 	agent *Agent
 	tools map[string]*Tool
+	caps  *captureRegistry
 }
 
 func NewServer(agent *Agent) *Server {
-	s := &Server{agent: agent, tools: map[string]*Tool{}}
+	s := &Server{agent: agent, tools: map[string]*Tool{}, caps: newCaptureRegistry()}
 	s.registerTools()
 	return s
 }

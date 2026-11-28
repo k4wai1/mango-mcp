@@ -34,6 +34,25 @@ func argBool(args map[string]any, key string) bool {
 	return false
 }
 
+func toFloat(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int32:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case json.Number:
+		f, _ := x.Float64()
+		return f
+	}
+	return 0
+}
+
 func textResult(v any) ToolResult {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return ToolResult{Content: []Content{{Type: "text", Text: string(b)}}}
