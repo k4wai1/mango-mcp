@@ -25,15 +25,16 @@ func (s *Server) extractText(args map[string]any) (ToolResult, error) {
 	if err == nil && text != "" {
 		return textResult(map[string]any{"window_id": wid, "text": text, "source": "atspi"}), nil
 	}
-	ocr, oerr := s.ocrWindow(wid)
-	if oerr != nil {
-		note := "no AT-SPI text"
-		if err != nil {
-			note = err.Error()
-		}
-		return textResult(map[string]any{"window_id": wid, "text": "", "source": "none", "note": note + "; " + oerr.Error()}), nil
+	note := "window did not expose text via AT-SPI2"
+	if err != nil {
+		note = err.Error()
 	}
-	return textResult(map[string]any{"window_id": wid, "text": ocr, "source": "ocr"}), nil
+	return textResult(map[string]any{
+		"window_id": wid,
+		"text":      "",
+		"source":    "atspi",
+		"note":      note + "; use capture_screen for multimodal vision",
+	}), nil
 }
 
 func (s *Server) clickElement(args map[string]any) (ToolResult, error) {
@@ -70,20 +71,10 @@ func (s *Server) findAndClickText(args map[string]any) (ToolResult, error) {
 		m["source"] = "atspi"
 		return textResult(m), nil
 	}
-	box, ok, err := s.ocrFind(wid, needle)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if !ok {
-		return textResult(map[string]any{"found": false, "text": needle}), nil
-	}
-	m, err := s.agent.CallMap("input_mouse", map[string]any{
-		"action": "button", "button": "left", "action_type": "click",
-		"x": box.X, "y": box.Y,
-	})
-	if err != nil {
-		return ToolResult{}, err
-	}
-	m["source"] = "ocr"
-	return textResult(m), nil
+	return textResult(map[string]any{
+		"found":  false,
+		"text":   needle,
+		"source": "atspi",
+		"note":   "text not found in the AT-SPI2 tree; use get_ui_tree or capture_screen for multimodal vision",
+	}), nil
 }

@@ -34,7 +34,7 @@ func (s *Server) registerCoreCapture() {
 
 	s.add(&Tool{
 		Name:        "wait_for",
-		Description: "Wait until a window appears or matches a title/appid, or until OCR finds text in a window.",
+		Description: "Wait until a window appears or matches a title/appid, or until AT-SPI2 text appears in a window.",
 		InputSchema: schema(map[string]any{
 			"timeout_ms":     map[string]any{"type": "integer"},
 			"window_id":      map[string]any{"type": "integer"},
