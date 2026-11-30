@@ -1,11 +1,11 @@
 #!/bin/sh
 # Guard for goal.md 4.1: keep the glue in upstream MangoWC files minimal.
-# Counts added lines in mango-agent-control.patch that CALL agent_* outside the
-# agent module (src/agent/ and include/mango/agent/ are the module itself).
+# Counts added lines in patches/mango-hooks.patch that CALL agent_* outside the
+# agent module (agent/ holds the real sources and is not part of this patch).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PATCH="$ROOT/mango-agent-control.patch"
+PATCH="$ROOT/patches/mango-hooks.patch"
 [ -f "$PATCH" ] || { echo "FAIL: $PATCH not found"; exit 1; }
 
 COUNT=$(awk '

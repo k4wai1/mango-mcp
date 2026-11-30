@@ -16,7 +16,7 @@ Wayland aísla a los clientes a propósito: no hay captura global de pantalla ni
 
 ## Características clave
 
-- **Bajo consumo** — el lado del compositor son ~1.7k líneas de C; el servidor MCP sumó ~108 MiB de RSS en pruebas headless, y no se ejecuta nada si no se llama a una herramienta.
+- **Bajo consumo** — el agente del compositor son ~2.0k líneas de C como fuentes reales en `agent/`; el servidor MCP sumó ~108 MiB de RSS en pruebas headless, y no se ejecuta nada si no se llama a una herramienta.
 - **Capturas sin copias extra** — las capturas se transfieren mediante `memfd` con `SCM_RIGHTS` por el socket del agente, con respaldo a archivo PPM para kernels antiguos o limitados.
 - **Seguridad dura en el compositor (`agent_locked`)** — la persona vincula `Super+Shift+L` para bloquear la ventana enfocada. Recibe un borde rojo, el agente obtiene `ERR_AGENT_LOCKED` y las capturas la pintan en negro (`srgb(0,0,0)`). El agente nunca puede desbloquearla.
 - **Híbrido AT-SPI2 + visión multimodal** — lee etiquetas, roles y texto del árbol de accesibilidad y recurre a `capture_screen` cuando una app no expone nada. Sin el peso de OCR/Tesseract.
@@ -41,13 +41,19 @@ El parche en C solo despacha: valida la petición, inyecta entrada a través de 
 
 ```sh
 git clone https://github.com/mangowm/mango
+git clone https://github.com/k4wai1/mango-mcp
 cd mango
 git checkout 0.19.6
-git apply /path/to/mango-agent-control.patch
+../mango-mcp/scripts/apply-patch.sh .
 meson setup build --buildtype=release
 ninja -C build
 sudo ninja -C build install
 ```
+
+El agente vive como fuentes C reales en `agent/` más un parche mínimo de hooks
+upstream en `patches/mango-hooks.patch`; `scripts/apply-patch.sh` copia el módulo
+y aplica los hooks de forma idempotente. Si prefieres un único archivo, descarga
+`mango-agent-control.patch` de la última release y usa `git apply`.
 
 ### 2. Configurar el atajo de bloqueo humano
 
@@ -83,7 +89,7 @@ curl -fL -o mcp-mango https://github.com/k4wai1/mango-mcp/releases/latest/downlo
 chmod +x mcp-mango
 ```
 
-Los usuarios de Arch pueden ejecutar `makepkg -si` con el `PKGBUILD` incluido; el parche del compositor se instala en `/usr/share/mcp-mango/`.
+Los usuarios de Arch pueden ejecutar `makepkg -si` con el `PKGBUILD` incluido; las fuentes del agente, el parche de hooks y `apply-patch.sh` se instalan en `/usr/share/mcp-mango/`.
 
 OpenCode (`~/.config/opencode/opencode.json`):
 
@@ -164,7 +170,7 @@ El test E2E arranca un MangoWC headless privado, abre dos ventanas `foot`, manej
 
 ### CI
 
-GitHub Actions compila el compositor parcheado con Nix (fijado al upstream `0.19.6`) y ejecuta el test E2E headless en cada push, pull request y ejecución manual. El workflow vive en [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); un job de Go separado ejecuta `go vet`, `go test`, `go build` y `scripts/check-hooks.sh`. Los runners alojados por GitHub no tienen un nodo DRM con EGL, así que el paso E2E se omite allí con un aviso; una ejecución manual fija `E2E_STRICT=1` y falla si el runner no puede ejecutarlo.
+GitHub Actions compila el compositor parcheado con Nix (fijado al upstream `0.19.6`, con el módulo del agente aplicado vía `scripts/apply-patch.sh`) y ejecuta el test E2E headless en cada push, pull request y ejecución manual. El workflow vive en [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); un job de Go separado ejecuta `go vet`, `go test`, `go build` y `scripts/check-hooks.sh`. Los runners alojados por GitHub no tienen un nodo DRM con EGL, así que el paso E2E se omite allí con un aviso; una ejecución manual fija `E2E_STRICT=1` y falla si el runner no puede ejecutarlo.
 
 ## Licencia
 

@@ -50,9 +50,9 @@ jobs:
           git clone https://github.com/mangowm/mango.git mangowc
           cd mangowc
           git checkout 0.19.6
-          git apply "$GITHUB_WORKSPACE/mango-agent-control.patch"
-          # Nix flake sources only include tracked/staged files; the patch adds
-          # include/mango/agent/agent.h and src/agent/agent.c.
+          "$GITHUB_WORKSPACE/scripts/apply-patch.sh" .
+          # Nix flake sources only include tracked/staged files; apply-patch.sh
+          # adds include/mango/agent/agent.h and src/agent/agent.c.
           git add -A
       - name: Build patched MangoWC with Nix
         working-directory: mangowc

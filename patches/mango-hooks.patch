@@ -1,0 +1,401 @@
+diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
+index a94b79a..2b8c808 100644
+--- a/include/mango/config/parse.h
++++ b/include/mango/config/parse.h
+@@ -209,6 +209,11 @@ typedef struct {
+ 	KeyBinding globalkeybinding;
+ } ConfigWinRule;
+ 
++typedef struct {
++	char *pattern;	  // regex (POSIX ERE)
++	bool match_title; // false => match app_id
++} ConfigAgentLockRule;
++
+ typedef struct {
+ 	char *type;
+ 	char *value;
+@@ -579,6 +584,7 @@ typedef struct {
+ 	float scratchpadcolor[4];
+ 	float globalcolor[4];
+ 	float overlaycolor[4];
++	float agentlockcolor[4];
+ 
+ 	int32_t log_level;
+ 	uint32_t capslock;
+@@ -592,6 +598,9 @@ typedef struct {
+ 	ConfigWinRule *window_rules;
+ 	int32_t window_rules_count;
+ 
++	ConfigAgentLockRule *agentlock_rules;
++	int32_t agentlock_rules_count;
++
+ 	ConfigMonitorRule *monitor_rules; // dynamic array
+ 	int32_t monitor_rules_count;	  // count
+ 
+diff --git a/include/mango/dispatch/bind.h b/include/mango/dispatch/bind.h
+index 9366193..a49aba5 100644
+--- a/include/mango/dispatch/bind.h
++++ b/include/mango/dispatch/bind.h
+@@ -68,6 +68,7 @@ int32_t toggle_fullscreen(const Arg *arg);
+ int32_t toggle_maximize_screen(const Arg *arg);
+ int32_t toggle_gaps(const Arg *arg);
+ int32_t toggle_group_bar(const Arg *arg);
++int32_t toggle_agent_lock(const Arg *arg);
+ int32_t tag_monitor(const Arg *arg);
+ int32_t spawn(const Arg *arg);
+ int32_t spawn_shell(const Arg *arg);
+diff --git a/include/mango/manage/client.h b/include/mango/manage/client.h
+index 74f5d1a..c980f9a 100644
+--- a/include/mango/manage/client.h
++++ b/include/mango/manage/client.h
+@@ -212,6 +212,10 @@ struct Client {
+ 	int32_t allow_shortcuts_inhibit;
+ 	float scroller_proportion_single;
+ 	bool isfocusing;
++	/* Set by the human via toggle_agent_lock.  The agent socket may never
++	 * clear this flag; it can only read it and must refuse to operate on
++	 * the window while it is set. */
++	bool agent_locked;
+ 	char jump_char;
+ 	MultiKeycode jump_keycodes;
+ 	bool enable_drop_area_draw;
+diff --git a/src/config/binding_parse.c b/src/config/binding_parse.c
+index 06732c4..41d6ecb 100644
+--- a/src/config/binding_parse.c
++++ b/src/config/binding_parse.c
+@@ -716,6 +716,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
+ 		func = switch_layout;
+ 	} else if (strcmp(func_name, "togglefloating") == 0) {
+ 		func = toggle_floating;
++	} else if (strcmp(func_name, "toggle_agent_lock") == 0 ||
++			   strcmp(func_name, "toggleagentlock") == 0) {
++		func = toggle_agent_lock;
+ 	} else if (strcmp(func_name, "togglefullscreen") == 0) {
+ 		func = toggle_fullscreen;
+ 	} else if (strcmp(func_name, "togglefakefullscreen") == 0) {
+diff --git a/src/config/cleanup.c b/src/config/cleanup.c
+index e3f6122..8aacbdd 100644
+--- a/src/config/cleanup.c
++++ b/src/config/cleanup.c
+@@ -51,6 +51,17 @@ void free_config(void) {
+ 		config.window_rules_count = 0;
+ 	}
+ 
++	// Frees agentlock_rules.
++	if (config.agentlock_rules) {
++		for (i = 0; i < config.agentlock_rules_count; i++) {
++			if (config.agentlock_rules[i].pattern)
++				free(config.agentlock_rules[i].pattern);
++		}
++		free(config.agentlock_rules);
++		config.agentlock_rules = NULL;
++		config.agentlock_rules_count = 0;
++	}
++
+ 	// Frees device_rules.
+ 	if (config.device_rules) {
+ 		for (i = 0; i < config.device_rules_count; i++) {
+diff --git a/src/config/option_defs.c b/src/config/option_defs.c
+index 41bde5d..78c21c5 100644
+--- a/src/config/option_defs.c
++++ b/src/config/option_defs.c
+@@ -1246,6 +1246,56 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+ 		} else {
+ 			convert_hex_to_rgba(config->overlaycolor, color);
+ 		}
++	} else if (strcmp(key, "agentlockcolor") == 0) {
++		int64_t color = parse_color(value);
++		if (color == -1) {
++			mango_error(false, WLR_ERROR,
++						"Invalid agentlockcolor "
++						"format: \033[1m\033[31m%s\033[0m\n",
++						value);
++			return false;
++		} else {
++			convert_hex_to_rgba(config->agentlockcolor, color);
++		}
++	} else if (strcmp(key, "agentlockrule") == 0) {
++		const char *pattern = value;
++		bool match_title = false;
++		if (strncmp(pattern, "app_id:", 7) == 0) {
++			pattern += 7;
++		} else if (strncmp(pattern, "appid:", 6) == 0) {
++			pattern += 6;
++		} else if (strncmp(pattern, "title:", 6) == 0) {
++			pattern += 6;
++			match_title = true;
++		}
++		if (*pattern == '\0') {
++			mango_error(false, WLR_ERROR,
++						"Invalid agentlockrule: empty pattern\n");
++			return false;
++		}
++
++		ConfigAgentLockRule *rules = realloc(
++			config->agentlock_rules,
++			(config->agentlock_rules_count + 1) * sizeof(ConfigAgentLockRule));
++		if (!rules) {
++			mango_error(false, WLR_ERROR,
++						"Failed to allocate memory for agent lock rules\n");
++			return false;
++		}
++		config->agentlock_rules = rules;
++
++		ConfigAgentLockRule *rule =
++			&config->agentlock_rules[config->agentlock_rules_count];
++		memset(rule, 0, sizeof(ConfigAgentLockRule));
++		rule->pattern = strdup(pattern);
++		if (!rule->pattern) {
++			mango_error(false, WLR_ERROR,
++						"Failed to allocate memory for agent lock rule "
++						"pattern\n");
++			return false;
++		}
++		rule->match_title = match_title;
++		config->agentlock_rules_count++;
+ 	} else if (strcmp(key, "monitor_rule") == 0) {
+ 		config->monitor_rules =
+ 			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
+@@ -2875,6 +2925,10 @@ void set_value_default() {
+ 	config.overlaycolor[1] = 0xa5 / 255.0f;
+ 	config.overlaycolor[2] = 0x7c / 255.0f;
+ 	config.overlaycolor[3] = 1.0f;
++	config.agentlockcolor[0] = 0xe0 / 255.0f;
++	config.agentlockcolor[1] = 0x1b / 255.0f;
++	config.agentlockcolor[2] = 0x24 / 255.0f;
++	config.agentlockcolor[3] = 1.0f;
+ }
+ 
+ void override_config(void) {
+diff --git a/src/dispatch/bind.c b/src/dispatch/bind.c
+index e4585c0..be4ec61 100644
+--- a/src/dispatch/bind.c
++++ b/src/dispatch/bind.c
+@@ -1,4 +1,5 @@
+ #include "mango/dispatch/bind.h"
++#include "mango/agent/agent.h"
+ #include "mango/animation/client.h"
+ #include "mango/common/log.h"
+ #include "mango/common/server.h"
+@@ -1940,6 +1941,23 @@ int32_t toggle_maximize_screen(const Arg *arg) {
+ 	return 0;
+ }
+ 
++int32_t toggle_agent_lock(const Arg *arg) {
++	/* The human owns this flag; synthetic input must never toggle it. */
++	if (agent_input_in_progress())
++		return 0;
++
++	if (!server.selected_monitor)
++		return 0;
++
++	Client *sel = arg->tc ? arg->tc : client_focus_top(server.selected_monitor);
++	if (!sel)
++		return 0;
++
++	sel->agent_locked = !sel->agent_locked;
++	client_update_border_color(sel);
++	return 0;
++}
++
+ int32_t toggle_overlay(const Arg *arg) {
+ 	if (!server.selected_monitor)
+ 		return 0;
+diff --git a/src/input/device.c b/src/input/device.c
+index f46f762..99dd2cc 100644
+--- a/src/input/device.c
++++ b/src/input/device.c
+@@ -91,6 +91,18 @@ void update_seat_capabilities(void) {
+ 		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+ 	if (seat_has_capability(WL_SEAT_CAPABILITY_TOUCH))
+ 		caps |= WL_SEAT_CAPABILITY_TOUCH;
++
++	/*
++	 * The compositor always owns a cursor and a keyboard group (they are
++	 * used for virtual/agent input and by the agent socket).  Advertise
++	 * them even on a headless box with no physical input devices so
++	 * clients can receive pointer/keyboard focus.
++	 */
++	if (server.cursor)
++		caps |= WL_SEAT_CAPABILITY_POINTER;
++	if (server.keyboard_group)
++		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
++
+ 	wlr_seat_set_capabilities(server.seat, caps);
+ }
+ 
+diff --git a/src/ipc/ipc.c b/src/ipc/ipc.c
+index 593f31e..0edc0bb 100644
+--- a/src/ipc/ipc.c
++++ b/src/ipc/ipc.c
+@@ -594,6 +594,7 @@ cJSON *build_client_json(Client *c) {
+ 						  client_is_group_member(c) && c->is_group_focus);
+ 	cJSON_AddBoolToObject(obj, "is_visible", c->mon && VISIBLEON(c, c->mon));
+ 	cJSON_AddBoolToObject(obj, "is_focused", c->isfocusing);
++	cJSON_AddBoolToObject(obj, "agent_locked", c->agent_locked);
+ 	cJSON_AddBoolToObject(obj, "is_fullscreen", c->isfullscreen);
+ 	cJSON_AddBoolToObject(obj, "is_floating", c->isfloating);
+ 	cJSON_AddBoolToObject(obj, "is_maximized", c->ismaximizescreen);
+diff --git a/src/main.c b/src/main.c
+index 5f08dc7..a9683a3 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -2,6 +2,7 @@
+  * See LICENSE file for copyright and license details.
+  */
+ #include "mango/animation/common.h"
++#include "mango/agent/agent.h"
+ #include "mango/common/input-event-codes.h"
+ #include "mango/common/log.h"
+ #include "mango/common/server.h"
+@@ -246,6 +247,7 @@ void cleanup(void) {
+ 	unset_activation_env();
+ 
+ 	ipc_cleanup();
++	agent_finish();
+ 	config_watcher_destroy();
+ 	config_error_nag_destroy();
+ 	cleanup_listeners();
+@@ -389,6 +391,57 @@ cleanup:
+ 	free(env_unset_keys);
+ }
+ 
++/* The FX renderer needs a DRM FD to allocate DMA-BUF buffers.  On a
++ * headless box without a render node (e.g. a VPS with only a dumb
++ * framebuffer) the surfaceless EGL context works but cannot provide
++ * buffers, so fall back to any DRM node we are allowed to open.  This
++ * keeps normal GPU setups untouched: if fx_renderer_create() already
++ * found a DRM FD we return it immediately. */
++static int open_drm_device(void) {
++	const char *env = getenv("MANGO_AGENT_DRM_DEVICE");
++	if (env && *env) {
++		return open(env, O_RDWR | O_CLOEXEC);
++	}
++
++	char path[64];
++	for (int i = 128; i < 192; i++) {
++		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
++		int fd = open(path, O_RDWR | O_CLOEXEC);
++		if (fd >= 0) {
++			return fd;
++		}
++	}
++	for (int i = 0; i < 16; i++) {
++		snprintf(path, sizeof(path), "/dev/dri/card%d", i);
++		int fd = open(path, O_RDWR | O_CLOEXEC);
++		if (fd >= 0) {
++			return fd;
++		}
++	}
++	return -1;
++}
++
++static struct wlr_renderer *create_renderer(struct wlr_backend *backend) {
++	struct wlr_renderer *renderer = fx_renderer_create(backend);
++	if (renderer && wlr_renderer_get_drm_fd(renderer) >= 0) {
++		return renderer;
++	}
++
++	int fd = open_drm_device();
++	if (fd >= 0) {
++		struct wlr_renderer *drm_renderer = fx_renderer_create_with_drm_fd(fd);
++		close(fd);
++		if (drm_renderer) {
++			if (renderer) {
++				wlr_renderer_destroy(renderer);
++			}
++			return drm_renderer;
++		}
++	}
++
++	return renderer;
++}
++
+ void run(char *startup_cmd, int readiness_fd) {
+ 	/* Add a Unix socket to the Wayland display. */
+ 	const char *socket = wl_display_add_socket_auto(server.display);
+@@ -505,6 +558,7 @@ void setup(void) {
+ 
+ 	ipc_init(server.event_loop);
+ 	config_watcher_init(server.event_loop);
++	agent_init(server.event_loop);
+ 
+ 	server.tablet_manager = wlr_tablet_v2_create(server.display);
+ 	/* The backend is a wlroots feature which abstracts the underlying input
+@@ -540,7 +594,7 @@ void setup(void) {
+ 							   &server.layers_wrap[LyrBlock]->node);
+ 
+ 	/* Create a renderer with the default implementation */
+-	if (!(server.renderer = fx_renderer_create(server.backend)))
++	if (!(server.renderer = create_renderer(server.backend)))
+ 		die("couldn't create renderer");
+ 
+ 	if (server.renderer->features.input_color_transform) {
+@@ -595,16 +649,23 @@ void setup(void) {
+ 	 * integrate it with wlr_scene. */
+ 	wlr_renderer_init_wl_shm(server.renderer, server.display);
+ 
+-	if (wlr_renderer_get_texture_formats(server.renderer,
++	/* A renderer without a DRM FD (pure software/headless) cannot
++	 * create the linux-dmabuf global.  Keep shm-only operation instead
++	 * of passing NULL to the scene. */
++	drm_fd = wlr_renderer_get_drm_fd(server.renderer);
++	if (drm_fd >= 0 &&
++		wlr_renderer_get_texture_formats(server.renderer,
+ 										 WLR_BUFFER_CAP_DMABUF)) {
+-		wlr_drm_create(server.display, server.renderer);
+-		wlr_scene_set_linux_dmabuf_v1(server.scene,
+-									  wlr_linux_dmabuf_v1_create_with_renderer(
+-										  server.display, 4, server.renderer));
++		struct wlr_linux_dmabuf_v1 *linux_dmabuf =
++			wlr_linux_dmabuf_v1_create_with_renderer(server.display, 4,
++													 server.renderer);
++		if (linux_dmabuf) {
++			wlr_drm_create(server.display, server.renderer);
++			wlr_scene_set_linux_dmabuf_v1(server.scene, linux_dmabuf);
++		}
+ 	}
+ 
+-	if (config.syncobj_enable &&
+-		(drm_fd = wlr_renderer_get_drm_fd(server.renderer)) >= 0 &&
++	if (config.syncobj_enable && drm_fd >= 0 &&
+ 		server.renderer->features.timeline && server.backend->features.timeline)
+ 		wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, drm_fd);
+ 
+@@ -875,6 +936,7 @@ void setup(void) {
+ 	wl_signal_add(&server.seat->events.start_drag, &server.start_drag_listener);
+ 
+ 	server.keyboard_group = keyboard_group_create();
++	update_seat_capabilities();
+ 	server.last_active_keyboard = server.keyboard_group->keyboard;
+ 	wl_list_init(&server.keyboard_group->destroy.link);
+ 
+diff --git a/src/manage/client.c b/src/manage/client.c
+index 2e802a3..59cdc76 100644
+--- a/src/manage/client.c
++++ b/src/manage/client.c
+@@ -1,4 +1,5 @@
+ #include "mango/manage/client.h"
++#include "mango/agent/agent.h"
+ #include "mango/animation/client.h"
+ #include "mango/common/input-event-codes.h"
+ #include "mango/common/log.h"
+@@ -1315,7 +1316,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
+ 
+ float *get_border_color(Client *c) {
+ 
+-	if (c->mon != server.selected_monitor) {
++	if (c->agent_locked) {
++		return config.agentlockcolor;
++	} else if (c->mon != server.selected_monitor) {
+ 		return config.bordercolor;
+ 	} else if (c->isurgent) {
+ 		return config.urgentcolor;
+@@ -2453,6 +2456,7 @@ void handle_client_map(struct wl_listener *listener, void *data) {
+ 	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+ 
+ 	// set border color
++	agent_apply_lock_rules(c);
+ 	client_update_border_color(c);
+ 
+ 	if (c->mon && c->mon->isoverview) {

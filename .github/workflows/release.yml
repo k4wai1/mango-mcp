@@ -41,6 +41,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Generate combined compositor patch
+        run: |
+          git clone --depth 1 --branch 0.19.6 https://github.com/mangowm/mango.git mangowc
+          ./scripts/build-combined-patch.sh mangowc dist/mango-agent-control.patch
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -49,7 +54,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum mcp-mango-linux-* > SHA256SUMS
+          sha256sum mcp-mango-linux-* mango-agent-control.patch > SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -58,7 +63,7 @@ jobs:
             dist/mcp-mango-linux-amd64
             dist/mcp-mango-linux-arm64
             dist/SHA256SUMS
-            mango-agent-control.patch
+            dist/mango-agent-control.patch
             LICENSE
             README.md
             README.es.md

@@ -13,7 +13,7 @@ if [ ! -x "$MMSG_BIN" ]; then
     MMSG_BIN=$(command -v mmsg || true)
 fi
 if [ ! -x "$MANGO_BIN" ]; then
-    echo "FAIL: set MANGO_BIN to a mango binary built with mango-agent-control.patch"
+    echo "FAIL: set MANGO_BIN to a mango binary built with the agent module (scripts/apply-patch.sh)"
     exit 1
 fi
 
