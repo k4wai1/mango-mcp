@@ -77,6 +77,8 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1
           export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
           export GALLIUM_DRIVER=llvmpipe
+          export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+          export LIBGL_DRIVERS_PATH=/usr/lib/x86_64-linux-gnu/dri
           cd mcp-mango
           for dev in /dev/dri/card0 /dev/dri/card1 /dev/dri/card2 /dev/dri/renderD128; do
             [ -e "$dev" ] || continue
