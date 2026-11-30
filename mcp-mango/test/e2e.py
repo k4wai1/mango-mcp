@@ -85,17 +85,21 @@ def check(cond, msg):
 
 def main():
     mcp = MCP(os.environ["E2E_MCP"])
-    ws = wait_until(lambda: (windows(mcp) if len(windows(mcp)) >= 2 else None), 10)
-    check(ws is not None, "two windows are present")
+    ws = wait_until(lambda: (windows(mcp) if len(windows(mcp)) >= 3 else None), 10)
+    check(ws is not None, "three windows are present")
     a = [w for w in ws if w["appid"] == "footA"][0]
     b = [w for w in ws if w["appid"] == "footB"][0]
+    c = [w for w in ws if w["appid"] == "footC"][0]
     check(a["id"] != b["id"], "distinct window ids")
+    check(c.get("agent_locked") is True, "agentlockrule locks footC at birth")
 
     check("error" not in mcp.tool("window_action", id=a["id"], action="focus"),
           "focus footA")
-    check("error" not in mcp.tool("type_text", text="e2e typing", window_id=a["id"]),
-          "type_text via MCP")
-    check("error" not in mcp.tool("press_keys", keys="Return", window_id=a["id"]),
+    check("error" not in mcp.tool("keyboard_action", action="type", text="e2e typing",
+                                  window_id=a["id"]),
+          "keyboard_action type via MCP")
+    check("error" not in mcp.tool("keyboard_action", action="press", keys="Return",
+                                  window_id=a["id"]),
           "press Return via MCP")
     got = wait_until(lambda: os.path.exists(FOOT_A) and "e2e typing" in open(FOOT_A).read(), 5)
     check(bool(got), "typed text arrived in footA")
@@ -110,11 +114,49 @@ def main():
     check(b2["width"] == 400 and b2["height"] == 300, "footB resized to 400x300")
     time.sleep(1.0)
 
-    check("error" not in mcp.tool("mouse_click", button="left", action_type="click",
-                                  x=a["x"] + a["width"] // 2, y=a["y"] + a["height"] // 2),
-          "mouse_click on footA")
+    check("error" not in mcp.tool("window_action", id=b["id"], action="focus"),
+          "focus footB before synthetic lock test")
+    check("error" not in mcp.tool("keyboard_action", action="press", keys="Super+Shift+l",
+                                  window_id=b["id"]),
+          "press Super+Shift+L via MCP")
+    lock = json.loads(mcp.tool("get_lock_status")["content"][0]["text"])
+    check(not any(x["id"] == b["id"] for x in lock["locked"]),
+          "synthetic Super+Shift+L does not toggle the human lock")
+
+    a2 = [w for w in windows(mcp) if w["id"] == a["id"]][0]
+    check("error" not in mcp.tool("mouse_action", action="click", button="left",
+                                  action_type="click",
+                                  x=a2["x"] + a2["width"] // 2, y=a2["y"] + a2["height"] // 2),
+          "mouse_action click on footA")
     st = json.loads(mcp.tool("desktop_state")["content"][0]["text"])
     check(st["focused_id"] == a["id"], "mouse click focused footA")
+
+    st = json.loads(mcp.tool("desktop_state")["content"][0]["text"])
+    cx, cy = st["cursor"]["x"], st["cursor"]["y"]
+    check("error" not in mcp.tool("mouse_action", action="move", window_id=b["id"],
+                                  x=10, y=10, background=True),
+          "background mouse move into footB")
+    st = json.loads(mcp.tool("desktop_state")["content"][0]["text"])
+    check(st["cursor"]["x"] == cx and st["cursor"]["y"] == cy,
+          "background mouse move did not move the cursor")
+    check(st["focused_id"] == a["id"] and st["keyboard_focus_id"] == a["id"],
+          "background mouse move kept human focus on footA")
+
+    check("error" not in mcp.tool("keyboard_action", action="type", text="bg text",
+                                  window_id=b["id"], background=True),
+          "background keyboard type into footB")
+    check("error" not in mcp.tool("keyboard_action", action="press", keys="Return",
+                                  window_id=b["id"], background=True),
+          "background keyboard Return into footB")
+    st = json.loads(mcp.tool("desktop_state")["content"][0]["text"])
+    check(st["focused_id"] == a["id"] and st["keyboard_focus_id"] == a["id"],
+          "background keyboard kept human focus on footA")
+    got = wait_until(lambda: os.path.exists(FOOT_B) and "bg text" in open(FOOT_B).read(), 5)
+    check(bool(got), "background typing arrived in footB")
+
+    r = mcp.tool("keyboard_action", action="type", text="x", window_id=c["id"], background=True)
+    check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
+          "background keyboard rejects a locked window")
 
     mmsg("dispatch", "toggle_agent_lock", "client,%d" % b["id"])
     lock = json.loads(mcp.tool("get_lock_status")["content"][0]["text"])
@@ -126,12 +168,32 @@ def main():
     r = mcp.tool("window_action", id=b["id"], action="move", x=100, y=100)
     check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
           "move on locked window rejected")
-    r = mcp.tool("type_text", text="x", window_id=b["id"])
+    r = mcp.tool("keyboard_action", action="type", text="x", window_id=b["id"])
     check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
           "keyboard on locked window rejected")
     r = mcp.tool("capture_screen", window_id=b["id"])
     check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
           "capture of locked window rejected")
+
+    r = mcp.tool("get_ui_tree", window_id=c["id"])
+    check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
+          "get_ui_tree rejects a locked window")
+    r = mcp.tool("extract_text", window_id=c["id"])
+    check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
+          "extract_text rejects a locked window")
+    r = mcp.tool("find_and_click_text", window_id=c["id"], text="anything")
+    check(r.get("isError") and "ERR_AGENT_LOCKED" in r["content"][0]["text"],
+          "find_and_click_text rejects a locked window")
+    r = mcp.tool("wait_for", window_id=c["id"], timeout_ms=400)
+    wf = json.loads(r["content"][0]["text"])
+    check(not r.get("isError") and wf.get("found") is False,
+          "wait_for ignores a locked window")
+
+    marker = os.path.join(WORK, "exec-ran")
+    r = mcp.tool("workspace_action", action="exec", cmd="touch " + marker)
+    check(r.get("isError") and "ERR_EXEC_DISABLED" in r["content"][0]["text"],
+          "workspace_action exec is disabled by default")
+    check(not os.path.exists(marker), "disabled exec did not run the command")
 
     cap = mcp.tool("capture_screen", mode="full", max_width=640, format="jpeg", quality=80)
     check(not cap.get("isError"), "full capture succeeds")
@@ -140,11 +202,12 @@ def main():
     with open(path, "wb") as f:
         f.write(data)
     meta = json.loads([c for c in cap["content"] if c["type"] == "text"][0]["text"])
+    check(meta.get("transport") == "shm", "capture uses memfd/SCM_RIGHTS")
     sx = meta["width"] / 1280.0
     sy = meta["height"] / 720.0
     px = pixel(path, int((b2["x"] + b2["width"] // 2) * sx), int((b2["y"] + b2["height"] // 2) * sy))
     check(px in ("srgb(0,0,0)", "gray(0)"), "locked window is black in capture: " + px)
-    px2 = pixel(path, int((a["x"] + a["width"] // 2) * sx), int((a["y"] + a["height"] // 2) * sy))
+    px2 = pixel(path, int((a2["x"] + a2["width"] // 2) * sx), int((a2["y"] + a2["height"] // 2) * sy))
     check(px2 not in ("srgb(0,0,0)", "gray(0)"), "unlocked window is visible: " + px2)
 
     mmsg("dispatch", "toggle_agent_lock", "client,%d" % b["id"])

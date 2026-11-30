@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 )
 
@@ -27,17 +28,34 @@ func (s *Server) captureScreen(args map[string]any) (ToolResult, error) {
 		params["monitor"] = m
 	}
 
-	raw, err := s.agent.Call("capture", params)
+	params["shm"] = true
+
+	raw, fd, err := s.agent.CallWithFD("capture", params)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	var res map[string]any
 	if err := json.Unmarshal(raw, &res); err != nil {
+		if fd != nil {
+			fd.Close()
+		}
 		return ToolResult{}, err
 	}
-	path, _ := res["path"].(string)
-	defer os.Remove(path)
-	im, err := decodePPM(path)
+
+	var im *Image
+	if fd != nil {
+		defer fd.Close()
+		im, err = decodePPMReader(fd)
+		res["transport"] = "shm"
+	} else {
+		path, _ := res["path"].(string)
+		if path == "" {
+			return ToolResult{}, fmt.Errorf("capture returned neither an shm fd nor a file path")
+		}
+		defer os.Remove(path)
+		im, err = decodePPM(path)
+		res["transport"] = "file"
+	}
 	if err != nil {
 		return ToolResult{}, err
 	}

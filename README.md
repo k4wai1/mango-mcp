@@ -6,6 +6,7 @@
 [![C / wlroots](https://img.shields.io/badge/C-wlroots-283593?logo=c&logoColor=white)](https://gitlab.freedesktop.org/wlroots/wlroots)
 [![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-6E56CF)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![E2E](https://github.com/k4wai1/mango-mcp/actions/workflows/e2e.yml/badge.svg)](https://github.com/k4wai1/mango-mcp/actions/workflows/e2e.yml)
 
 [Leer en Español](README.es.md)
 
@@ -16,6 +17,7 @@ Wayland deliberately isolates clients: there is no X11-style global screen grab 
 ## Key Features
 
 - **Low overhead** — the compositor side is ~1.7k lines of C; the MCP server added ~108 MiB RSS in headless tests, and nothing runs unless a tool is called.
+- **Zero-copy captures** — screenshots are transferred over a `memfd` with `SCM_RIGHTS` on the agent socket, with a PPM-file fallback for older or limited kernels.
 - **Hard security at the compositor (`agent_locked`)** — a human binds `Super+Shift+L` to lock the focused window. It gets a red border, the agent gets `ERR_AGENT_LOCKED`, and captures paint it black (`srgb(0,0,0)`). The agent can never unlock it.
 - **Hybrid AT-SPI2 + multimodal vision** — read labels, roles and text from the accessibility tree and fall back to `capture_screen` when an app exposes nothing. No OCR/Tesseract bloat.
 - **Window-relative coordinates that just work** — `capture_screen` reports `origin_x/origin_y`, `original_w/h`, `captured_w/h` and `scale`; `mouse_*` accepts `window_id` plus image pixels and rescales automatically, even when the image was downscaled.
@@ -54,6 +56,9 @@ Add to `~/.config/mango/config.conf`:
 ```ini
 bind=SUPER,Shift,l,toggle_agent_lock,
 agentlockcolor=#e01b24
+# Windows that must be born agent-locked (POSIX regex, case-insensitive):
+# agentlockrule=app_id:org.keepassxc.KeePassXC
+# agentlockrule=title:.*KeePass.*
 ```
 
 For AT-SPI2 support (optional, recommended):
@@ -70,6 +75,15 @@ Restart MangoWC so the new binary and config take effect. The socket appears at 
 cd mcp-mango
 go build -o mcp-mango .
 ```
+
+Or install a prebuilt static binary from a release (`CGO_ENABLED=0`, linux amd64/arm64):
+
+```sh
+curl -fL -o mcp-mango https://github.com/k4wai1/mango-mcp/releases/latest/download/mcp-mango-linux-amd64
+chmod +x mcp-mango
+```
+
+Arch users can run `makepkg -si` with the included `PKGBUILD`; the compositor patch is installed under `/usr/share/mcp-mango/`.
 
 OpenCode (`~/.config/opencode/opencode.json`):
 
@@ -98,6 +112,18 @@ Generic MCP clients:
 }
 ```
 
+## Background input
+
+`mouse_action` and `keyboard_action` accept `background: true` together with `window_id`. In this mode the compositor delivers the synthetic pointer or keyboard events directly to the target window: the physical cursor does not move, visual focus (`focused_id`, borders) is preserved, and keyboard focus is redirected only for the duration of the call and then restored to the previous surface. This is best-effort: if the requested point cannot be resolved to the window's surface (for example, it is occluded or on an inactive tag), the call returns an error instead of stealing the human's input.
+
+```json
+{ "action": "move", "window_id": 42, "x": 10, "y": 10, "background": true }
+```
+
+## Agent tag workflow
+
+Keep agent applications on a dedicated tag so they never collide with the human's windows. Use `workspace_action` with `switch_tag` to create or switch to that tag, and combine it with `background: true` when the agent needs to type or click without pulling the human's focus away. The human can keep working on another tag while the agent drives its own apps on the agent tag.
+
 ## MCP Tools Reference
 
 | Category | Tool | What it does |
@@ -111,14 +137,9 @@ Generic MCP clients:
 | | `extract_text` | Visible text from a window via AT-SPI2. |
 | | `click_element` | Click the centre of an element returned by `get_ui_tree`. |
 | | `find_and_click_text` | Find text in the AT-SPI2 tree and click it. |
-| Mouse | `mouse_move` | Move the pointer to global or window-relative coordinates. |
-| | `mouse_click` | Left/right/middle click, double or triple. |
-| | `mouse_drag` | Press, drag and release between two points. |
-| | `mouse_scroll` | Vertical and/or horizontal scroll at a point or window. |
-| Keyboard | `type_text` | Type arbitrary UTF-8 text into a window. |
-| | `press_keys` | Send key combinations such as `ctrl+c`, `alt+Tab` or `Return`. |
-| Clipboard | `clipboard_get` | Read the Wayland clipboard as text. |
-| | `clipboard_set` | Write text to the Wayland clipboard. |
+| Mouse | `mouse_action` | Move, click, drag or scroll the pointer (global or window-relative coordinates). |
+| Keyboard | `keyboard_action` | Type arbitrary UTF-8 text or press key combinations such as `ctrl+c`, `alt+Tab` or `Return`. |
+| Clipboard | `clipboard` | Read or write the Wayland clipboard as text. |
 | Security & Wait | `get_lock_status` | List windows protected by the human lock. |
 | | `wait_for` | Wait for a window, title/appid or AT-SPI2 text. |
 
@@ -130,7 +151,7 @@ Generic MCP clients:
 - the window is drawn with `agentlockcolor` (red by default) so the human always sees it;
 - `capture_screen` paints the window black (`srgb(0,0,0)`), so its pixels never reach the model.
 
-The flag is toggled only by the `toggle_agent_lock` binding inside the compositor. There is no unlock method on the agent socket, so a misbehaving agent cannot lift it.
+The flag is toggled only by the `toggle_agent_lock` binding inside the compositor. There is no unlock method on the agent socket, so a misbehaving agent cannot lift it. `agentlockrule` can lock sensitive windows at birth by app_id or title, in addition to the manual `Super+Shift+L` toggle.
 
 ## Testing
 
@@ -140,6 +161,10 @@ cd mcp-mango
 ```
 
 The E2E test starts a private headless MangoWC, opens two `foot` windows, drives the MCP server over stdio, and verifies the human lock path (`ERR_AGENT_LOCKED` plus a black capture). Requirements: `foot` and ImageMagick `convert`. Set `MANGO_BIN=/path/to/patched/mango` if the binary is not in the repository build tree.
+
+### CI
+
+GitHub Actions builds the patched compositor with Nix (pinned to upstream `f81ab5f`) and runs the headless E2E test on every push, pull request and manual dispatch. The workflow lives at [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); a separate Go job runs `go vet`, `go test`, `go build` and `scripts/check-hooks.sh`.
 
 ## License
 

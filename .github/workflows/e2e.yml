@@ -1,0 +1,69 @@
+name: e2e
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go vet/test/build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mcp-mango/go.mod
+          cache-dependency-path: mcp-mango/go.sum
+      - name: Vet, test and build
+        run: |
+          cd mcp-mango
+          go vet ./...
+          go test ./...
+          go build -o mcp-mango .
+      - name: Check upstream hook budget
+        run: ./scripts/check-hooks.sh
+
+  e2e:
+    name: Headless E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mcp-mango/go.mod
+          cache-dependency-path: mcp-mango/go.sum
+      - uses: cachix/install-nix-action@v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Clone and patch MangoWC
+        run: |
+          git clone https://github.com/mangowm/mango.git mangowc
+          cd mangowc
+          git checkout f81ab5f
+          git apply "$GITHUB_WORKSPACE/mango-agent-control.patch"
+      - name: Build patched MangoWC with Nix
+        working-directory: mangowc
+        run: nix build .#mango -L --out-link result
+      - name: Install headless test helpers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y foot imagemagick
+      - name: Build mcp-mango
+        run: cd mcp-mango && go build -o mcp-mango .
+      - name: Run headless E2E
+        run: |
+          export MANGO_BIN="$GITHUB_WORKSPACE/mangowc/result/bin/mango"
+          export MMSG_BIN="$GITHUB_WORKSPACE/mangowc/result/bin/mmsg"
+          export MCP_BIN="$GITHUB_WORKSPACE/mcp-mango/mcp-mango"
+          cd mcp-mango
+          ./test/e2e.sh

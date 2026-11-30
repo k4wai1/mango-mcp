@@ -2,18 +2,26 @@ package main
 
 func (s *Server) registerClipboard() {
 	s.add(&Tool{
-		Name:        "clipboard_get",
-		Description: "Read the Wayland clipboard as text. Blocked when the focused window is agent_locked.",
-		InputSchema: schema(map[string]any{}),
-		Handler:     s.clipboardGet,
-	})
-	s.add(&Tool{
-		Name:        "clipboard_set",
-		Description: "Write text to the Wayland clipboard. Blocked when the focused window is agent_locked.",
+		Name: "clipboard",
+		Description: "Read (action=get) or write (action=set, with text) the Wayland clipboard as text. " +
+			"Blocked when the focused window is agent_locked.",
 		InputSchema: schema(map[string]any{
-			"text": map[string]any{"type": "string"},
-		}, "text"),
-		Handler: s.clipboardSet,
+			"action": map[string]any{"type": "string", "enum": []string{"get", "set"}},
+			"text":   map[string]any{"type": "string"},
+		}, "action"),
+		Handler: func(args map[string]any) (ToolResult, error) {
+			switch argString(args, "action") {
+			case "get":
+				return s.clipboardGet(args)
+			case "set":
+				if _, ok := args["text"]; !ok {
+					return textError("text is required for clipboard set"), nil
+				}
+				return s.clipboardSet(args)
+			default:
+				return textError("action must be get or set"), nil
+			}
+		},
 	})
 }
 

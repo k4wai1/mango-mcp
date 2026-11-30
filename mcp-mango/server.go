@@ -78,7 +78,7 @@ func (s *Server) initialize() map[string]any {
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 		"serverInfo":      map[string]any{"name": "mcp-mango", "version": "0.1.0"},
-		"instructions":    "Control a MangoWC Wayland session. Use desktop_state/list_windows first, then window_action, input_* and capture_screen. Windows protected with agent_locked are read-only and are painted black in captures.",
+		"instructions":    "Control a MangoWC Wayland session. Use desktop_state/list_windows first, then window_action, mouse_action/keyboard_action and capture_screen. Windows protected with agent_locked are read-only and are painted black in captures.",
 	}
 }
 

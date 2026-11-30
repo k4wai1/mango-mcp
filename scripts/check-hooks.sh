@@ -1,0 +1,21 @@
+#!/bin/sh
+# Guard for goal.md 4.1: keep the glue in upstream MangoWC files minimal.
+# Counts added lines in mango-agent-control.patch that CALL agent_* outside the
+# agent module (src/agent/ and include/mango/agent/ are the module itself).
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PATCH="$ROOT/mango-agent-control.patch"
+[ -f "$PATCH" ] || { echo "FAIL: $PATCH not found"; exit 1; }
+
+COUNT=$(awk '
+  /^diff --git / { f = $3; sub(/^a\//, "", f) }
+  /^\+[^+]/ && f !~ /^src\/agent\// && f !~ /^include\/mango\/agent\// && /agent_[a-z_]+\(/ { n++ }
+  END { print n + 0 }
+' "$PATCH")
+
+echo "agent_* call lines outside the agent module: $COUNT (limit 100)"
+if [ "$COUNT" -ge 100 ]; then
+	echo "FAIL: upstream glue is too large; move logic into src/agent/"
+	exit 1
+fi

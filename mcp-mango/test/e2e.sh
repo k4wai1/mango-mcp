@@ -22,6 +22,13 @@ RT=$WORK/runtime
 mkdir -p "$RT"
 chmod 700 "$RT"
 
+mkdir -p "$WORK/home/.config/mango"
+cat > "$WORK/home/.config/mango/config.conf" <<'EOF'
+agentlockcolor=#e01b24
+agentlockrule=app_id:footC
+EOF
+export HOME="$WORK/home"
+
 export XDG_RUNTIME_DIR=$RT
 export LD_LIBRARY_PATH="$ROOT/src/wlroots/build:$ROOT/src/scenefx/build:/usr/local/lib/x86_64-linux-gnu:/usr/local/lib:${LD_LIBRARY_PATH:-}"
 export WLR_BACKENDS=headless
@@ -61,6 +68,8 @@ setsid foot -a footA -T A -e sh -c "read x; printf '%s' \"\$x\" > $WORK/footA.tx
     >"$WORK/footA.log" 2>&1 </dev/null &
 setsid foot -a footB -T B -e sh -c "read x; printf '%s' \"\$x\" > $WORK/footB.txt; sleep 300" \
     >"$WORK/footB.log" 2>&1 </dev/null &
+setsid foot -a footC -T C -e sh -c "sleep 300" \
+    >"$WORK/footC.log" 2>&1 </dev/null &
 sleep 2
 
 E2E_RUNTIME=$RT E2E_MANGO_PID=$MPID E2E_MMSG=$MMSG_BIN E2E_MCP=$MCP_BIN \

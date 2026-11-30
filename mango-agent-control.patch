@@ -1,9 +1,9 @@
 diff --git a/include/mango/agent/agent.h b/include/mango/agent/agent.h
 new file mode 100644
-index 0000000..696d62f
+index 0000000..886426c
 --- /dev/null
 +++ b/include/mango/agent/agent.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,28 @@
 +#ifndef __MANGO_AGENT_H__
 +#define __MANGO_AGENT_H__ 1
 +
@@ -25,12 +25,30 @@ index 0000000..696d62f
 +/* True when the human marked this window as protected. */
 +bool agent_client_is_locked(const struct Client *c);
 +
++/* Apply agentlockrule config patterns to a newly born window. */
++void agent_apply_lock_rules(struct Client *c);
++
++/* True while the agent is injecting synthetic keyboard input. */
++bool agent_input_in_progress(void);
++
 +#endif
 diff --git a/include/mango/config/parse_config.h b/include/mango/config/parse_config.h
-index 220325b..ddfdaab 100644
+index 220325b..8735887 100644
 --- a/include/mango/config/parse_config.h
 +++ b/include/mango/config/parse_config.h
-@@ -487,6 +487,7 @@ typedef struct {
+@@ -160,6 +160,11 @@ typedef struct {
+ 	KeyBinding globalkeybinding;
+ } ConfigWinRule;
+ 
++typedef struct {
++	char *pattern;	  // regex (POSIX ERE)
++	bool match_title; // false => match app_id
++} ConfigAgentLockRule;
++
+ typedef struct {
+ 	char *type;
+ 	char *value;
+@@ -487,6 +492,7 @@ typedef struct {
  	float scratchpadcolor[4];
  	float globalcolor[4];
  	float overlaycolor[4];
@@ -38,6 +56,16 @@ index 220325b..ddfdaab 100644
  
  	int32_t log_level;
  	uint32_t capslock;
+@@ -500,6 +506,9 @@ typedef struct {
+ 	ConfigWinRule *window_rules;
+ 	int32_t window_rules_count;
+ 
++	ConfigAgentLockRule *agentlock_rules;
++	int32_t agentlock_rules_count;
++
+ 	ConfigMonitorRule *monitor_rules; // dynamic array
+ 	int32_t monitor_rules_count;	  // count
+ 
 diff --git a/include/mango/dispatch/bind.h b/include/mango/dispatch/bind.h
 index e76405b..88d079b 100644
 --- a/include/mango/dispatch/bind.h
@@ -67,10 +95,10 @@ index 1c007ab..30db4ff 100644
  	bool enable_drop_area_draw;
 diff --git a/src/agent/agent.c b/src/agent/agent.c
 new file mode 100644
-index 0000000..0a9a13a
+index 0000000..0798c47
 --- /dev/null
 +++ b/src/agent/agent.c
-@@ -0,0 +1,1571 @@
+@@ -0,0 +1,1977 @@
 +#define _GNU_SOURCE
 +
 +#include "mango/agent/agent.h"
@@ -95,13 +123,17 @@ index 0000000..0a9a13a
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <linux/input-event-codes.h>
++#include <linux/memfd.h>
 +#include <math.h>
++#include <regex.h>
 +#include <stdint.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include <sys/socket.h>
 +#include <sys/stat.h>
++#include <sys/syscall.h>
++#include <sys/uio.h>
 +#include <sys/un.h>
 +#include <time.h>
 +#include <unistd.h>
@@ -223,6 +255,65 @@ index 0000000..0a9a13a
 +	free(out);
 +}
 +
++static void agent_send_json_fd(int fd, cJSON *obj, int pass_fd) {
++	char *raw = cJSON_PrintUnformatted(obj);
++	if (!raw)
++		return;
++	size_t len = strlen(raw);
++	char *out = malloc(len + 2);
++	if (!out) {
++		free(raw);
++		return;
++	}
++	memcpy(out, raw, len);
++	out[len] = '\n';
++	out[len + 1] = '\0';
++	free(raw);
++
++	struct iovec iov = {
++		.iov_base = out,
++		.iov_len = len + 1,
++	};
++	char ctrl[CMSG_SPACE(sizeof(int))];
++	memset(ctrl, 0, sizeof(ctrl));
++	struct msghdr msg = {
++		.msg_iov = &iov,
++		.msg_iovlen = 1,
++		.msg_control = ctrl,
++		.msg_controllen = sizeof(ctrl),
++	};
++	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
++	cmsg->cmsg_level = SOL_SOCKET;
++	cmsg->cmsg_type = SCM_RIGHTS;
++	cmsg->cmsg_len = CMSG_LEN(sizeof(int));
++	memcpy(CMSG_DATA(cmsg), &pass_fd, sizeof(int));
++
++	size_t off = 0;
++	bool sent_fd = false;
++	while (off < len + 1) {
++		if (!sent_fd) {
++			ssize_t n = sendmsg(fd, &msg, MSG_NOSIGNAL);
++			if (n < 0) {
++				if (errno == EINTR || errno == EAGAIN ||
++					errno == EWOULDBLOCK)
++					continue;
++				break;
++			}
++			off += (size_t)n;
++			sent_fd = true;
++		} else {
++			ssize_t n = send(fd, out + off, len + 1 - off, MSG_NOSIGNAL);
++			if (n < 0) {
++				if (errno == EINTR)
++					continue;
++				break;
++			}
++			off += (size_t)n;
++		}
++	}
++	free(out);
++}
++
 +static void agent_client_destroy(struct agent_client *ac) {
 +	if (!ac)
 +		return;
@@ -250,6 +341,36 @@ index 0000000..0a9a13a
 +
 +bool agent_client_is_locked(const struct Client *c) {
 +	return c && c->agent_locked;
++}
++
++void agent_apply_lock_rules(Client *c) {
++	if (!c || !config.agentlock_rules || config.agentlock_rules_count <= 0)
++		return;
++
++	const char *appid = client_get_appid(c);
++	const char *title = client_get_title(c);
++
++	for (int32_t i = 0; i < config.agentlock_rules_count; i++) {
++		ConfigAgentLockRule *rule = &config.agentlock_rules[i];
++		const char *haystack = rule->match_title ? title : appid;
++		if (!haystack || *haystack == '\0')
++			continue;
++
++		regex_t re;
++		if (regcomp(&re, rule->pattern, REG_EXTENDED | REG_NOSUB | REG_ICASE) !=
++			0) {
++			mango_error(false, WLR_ERROR,
++						"Invalid agentlockrule regex: %s\n",
++						rule->pattern);
++			continue;
++		}
++		if (regexec(&re, haystack, 0, NULL, 0) == 0) {
++			c->agent_locked = true;
++			regfree(&re);
++			return;
++		}
++		regfree(&re);
++	}
 +}
 +
 +/* ------------------------------------------------------------------------- */
@@ -448,6 +569,16 @@ index 0000000..0a9a13a
 +		}
 +		set_layout(&(Arg){.v = (char *)layout});
 +	} else if (strcmp(action, "exec") == 0) {
++		/* Opt-in escape hatch, disabled by default: the agent may only spawn
++		 * commands when the compositor environment explicitly allows it. */
++		const char *allow_exec = getenv("MANGO_ALLOW_EXEC");
++		if (!allow_exec || strcmp(allow_exec, "1") != 0) {
++			agent_error(resp, "ERR_EXEC_DISABLED",
++						"workspace_action exec is disabled; set "
++						"MANGO_ALLOW_EXEC=1 in the compositor environment "
++						"to enable it");
++			return NULL;
++		}
 +		const char *cmd = jstr(params, "cmd");
 +		if (!cmd || !*cmd) {
 +			agent_error(resp, "ERR_INVALID_PARAMS", "missing cmd");
@@ -605,12 +736,120 @@ index 0000000..0a9a13a
 +	return c;
 +}
 +
++/* Resolve a window-relative point to its wl_surface and surface-local
++ * coordinates without warping the cursor. */
++static bool agent_background_point(Client *c, double x, double y,
++								   struct wlr_surface **out_surface,
++								   double *out_sx, double *out_sy) {
++	if (!c)
++		return false;
++	if (x < 0)
++		x = 0;
++	if (y < 0)
++		y = 0;
++	if (x > c->geom.width)
++		x = c->geom.width;
++	if (y > c->geom.height)
++		y = c->geom.height;
++
++	struct wlr_surface *surface = NULL;
++	Client *hit = NULL;
++	double sx = 0, sy = 0;
++	node_at_point(c->geom.x + x, c->geom.y + y, &surface, &hit, NULL, NULL,
++				  &sx, &sy);
++	if (!surface || hit != c)
++		return false;
++
++	*out_surface = surface;
++	*out_sx = sx;
++	*out_sy = sy;
++	return true;
++}
++
++/* Re-enter the surface under the real cursor (which never moved) after a
++ * background pointer injection. */
++static void agent_restore_pointer_focus(void) {
++	struct wlr_surface *surface = NULL;
++	Client *c = NULL;
++	double sx = 0, sy = 0;
++	node_at_point(server.cursor->x, server.cursor->y, &surface, &c, NULL, NULL,
++				  &sx, &sy);
++	if (surface && !(c && c->agent_locked)) {
++		uint32_t t = agent_now_ms();
++		wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
++		wlr_seat_pointer_notify_motion(server.seat, t, sx, sy);
++		wlr_seat_pointer_notify_frame(server.seat);
++	} else {
++		wlr_seat_pointer_clear_focus(server.seat);
++	}
++}
++
++static void agent_emit_button(uint32_t button, const char *mode, uint32_t t) {
++	if (strcmp(mode, "press") == 0) {
++		wlr_seat_pointer_notify_button(
++			server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
++	} else if (strcmp(mode, "release") == 0) {
++		wlr_seat_pointer_notify_button(
++			server.seat, t, button, WL_POINTER_BUTTON_STATE_RELEASED);
++	} else {
++		int clicks = strcmp(mode, "double") == 0
++						 ? 2
++						 : strcmp(mode, "triple") == 0 ? 3 : 1;
++		for (int i = 0; i < clicks; i++) {
++			wlr_seat_pointer_notify_button(
++				server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
++			wlr_seat_pointer_notify_button(
++				server.seat, t + 20, button,
++				WL_POINTER_BUTTON_STATE_RELEASED);
++			t += 60;
++		}
++	}
++}
++
++static void agent_emit_scroll(double dx, double dy, uint32_t t) {
++	if (dy != 0) {
++		int32_t disc;
++		double val;
++		if (fabs(dy) < 15.0) {
++			disc = (int32_t)llround(dy);
++			if (disc == 0)
++				disc = dy > 0 ? 1 : -1;
++			val = disc * 15.0;
++		} else {
++			disc = (int32_t)llround(dy / 15.0);
++			val = dy;
++		}
++		wlr_seat_pointer_notify_axis(
++			server.seat, t, WL_POINTER_AXIS_VERTICAL_SCROLL, val, disc,
++			WL_POINTER_AXIS_SOURCE_WHEEL,
++			WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
++	}
++	if (dx != 0) {
++		int32_t disc;
++		double val;
++		if (fabs(dx) < 15.0) {
++			disc = (int32_t)llround(dx);
++			if (disc == 0)
++				disc = dx > 0 ? 1 : -1;
++			val = disc * 15.0;
++		} else {
++			disc = (int32_t)llround(dx / 15.0);
++			val = dx;
++		}
++		wlr_seat_pointer_notify_axis(
++			server.seat, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, val, disc,
++			WL_POINTER_AXIS_SOURCE_WHEEL,
++			WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
++	}
++}
++
 +static cJSON *agent_do_input_mouse(cJSON *params, cJSON *resp) {
 +	const char *action = jstr(params, "action");
 +	if (!action) {
 +		agent_error(resp, "ERR_INVALID_PARAMS", "missing action");
 +		return NULL;
 +	}
++	bool background = jbool(params, "background", false);
 +
 +	double x = 0, y = 0;
 +	Client *explicit_client = NULL;
@@ -623,136 +862,188 @@ index 0000000..0a9a13a
 +					"window is protected by the human agent lock");
 +		return NULL;
 +	}
++	if (background && !explicit_client) {
++		agent_error(resp, "ERR_INVALID_PARAMS",
++					"background requires window_id");
++		return NULL;
++	}
 +
 +	if (strcmp(action, "move") == 0) {
-+		bool locked = false;
-+		agent_pointer_warp(x, y, &locked);
++		if (background) {
++			struct wlr_surface *surface = NULL;
++			double sx = 0, sy = 0;
++			if (!agent_background_point(
++					explicit_client, x - explicit_client->geom.x,
++					y - explicit_client->geom.y, &surface, &sx, &sy)) {
++				agent_error(resp, "ERR_NO_WINDOW",
++							"point is not inside the window");
++				return NULL;
++			}
++			uint32_t t = agent_now_ms();
++			wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
++			wlr_seat_pointer_notify_motion(server.seat, t, sx, sy);
++			wlr_seat_pointer_notify_frame(server.seat);
++			agent_restore_pointer_focus();
++		} else {
++			bool locked = false;
++			agent_pointer_warp(x, y, &locked);
++		}
 +	} else if (strcmp(action, "button") == 0) {
-+		bool locked = false;
-+		Client *target = agent_pointer_warp(x, y, &locked);
-+		if (locked) {
-+			agent_error(resp, "ERR_AGENT_LOCKED",
-+						"window is protected by the human agent lock");
-+			return NULL;
-+		}
-+		if (target && !target->isfocusing && target->mon) {
-+			set_selected_monitor(target->mon);
-+			client_focus(target, 1);
-+		}
 +		uint32_t button = agent_button_code(jstr(params, "button"));
 +		const char *mode = jstr(params, "action_type");
 +		if (!mode)
 +			mode = jstr(params, "click");
 +		if (!mode)
 +			mode = "click";
-+		uint32_t t = agent_now_ms();
-+		if (strcmp(mode, "press") == 0) {
-+			wlr_seat_pointer_notify_button(
-+				server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
-+		} else if (strcmp(mode, "release") == 0) {
-+			wlr_seat_pointer_notify_button(
-+				server.seat, t, button, WL_POINTER_BUTTON_STATE_RELEASED);
-+		} else {
-+			int clicks = strcmp(mode, "double") == 0
-+							 ? 2
-+							 : strcmp(mode, "triple") == 0 ? 3 : 1;
-+			for (int i = 0; i < clicks; i++) {
-+				wlr_seat_pointer_notify_button(
-+					server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
-+				wlr_seat_pointer_notify_button(
-+					server.seat, t + 20, button,
-+					WL_POINTER_BUTTON_STATE_RELEASED);
-+				t += 60;
++		if (background) {
++			struct wlr_surface *surface = NULL;
++			double sx = 0, sy = 0;
++			if (!agent_background_point(
++					explicit_client, x - explicit_client->geom.x,
++					y - explicit_client->geom.y, &surface, &sx, &sy)) {
++				agent_error(resp, "ERR_NO_WINDOW",
++							"point is not inside the window");
++				return NULL;
 +			}
++			uint32_t t = agent_now_ms();
++			wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
++			wlr_seat_pointer_notify_motion(server.seat, t, sx, sy);
++			agent_emit_button(button, mode, t);
++			wlr_seat_pointer_notify_frame(server.seat);
++			agent_restore_pointer_focus();
++		} else {
++			bool locked = false;
++			Client *target = agent_pointer_warp(x, y, &locked);
++			if (locked) {
++				agent_error(resp, "ERR_AGENT_LOCKED",
++							"window is protected by the human agent lock");
++				return NULL;
++			}
++			if (target && !target->isfocusing && target->mon) {
++				set_selected_monitor(target->mon);
++				client_focus(target, 1);
++			}
++			uint32_t t = agent_now_ms();
++			agent_emit_button(button, mode, t);
++			wlr_seat_pointer_notify_frame(server.seat);
 +		}
-+		wlr_seat_pointer_notify_frame(server.seat);
 +	} else if (strcmp(action, "drag") == 0) {
 +		double x1 = jnum(params, "x1", x);
 +		double y1 = jnum(params, "y1", y);
 +		double x2 = jnum(params, "x2", x1);
 +		double y2 = jnum(params, "y2", y1);
-+		bool locked = false;
-+		Client *drag_target = agent_pointer_warp(x1, y1, &locked);
-+		if (locked) {
-+			agent_error(resp, "ERR_AGENT_LOCKED",
-+						"window is protected by the human agent lock");
-+			return NULL;
-+		}
-+		if (drag_target && !drag_target->isfocusing && drag_target->mon) {
-+			set_selected_monitor(drag_target->mon);
-+			client_focus(drag_target, 1);
-+		}
-+		uint32_t t = agent_now_ms();
-+		uint32_t button = agent_button_code(jstr(params, "button"));
-+		wlr_seat_pointer_notify_button(
-+			server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
-+		const int steps = 12;
-+		for (int i = 1; i <= steps; i++) {
-+			double px = x1 + (x2 - x1) * i / steps;
-+			double py = y1 + (y2 - y1) * i / steps;
-+			wlr_cursor_warp(server.cursor, NULL, px, py);
++		if (background) {
 +			struct wlr_surface *surface = NULL;
-+			Client *c = NULL;
-+			double sx = 0, sy = 0;
-+			node_at_point(px, py, &surface, &c, NULL, NULL, &sx, &sy);
-+			if (surface && !(c && c->agent_locked))
-+				wlr_seat_pointer_notify_motion(server.seat, t + i * 10, sx,
-+											   sy);
++			double sx1 = 0, sy1 = 0;
++			if (!agent_background_point(
++					explicit_client, x1 - explicit_client->geom.x,
++					y1 - explicit_client->geom.y, &surface, &sx1, &sy1)) {
++				agent_error(resp, "ERR_NO_WINDOW",
++							"drag start is not inside the window");
++				return NULL;
++			}
++			double lx2 = x2 - explicit_client->geom.x;
++			double ly2 = y2 - explicit_client->geom.y;
++			if (lx2 < 0)
++				lx2 = 0;
++			if (ly2 < 0)
++				ly2 = 0;
++			if (lx2 > explicit_client->geom.width)
++				lx2 = explicit_client->geom.width;
++			if (ly2 > explicit_client->geom.height)
++				ly2 = explicit_client->geom.height;
++			double sx2 = lx2, sy2 = ly2;
++			struct wlr_surface *end_surface = NULL;
++			if (!agent_background_point(explicit_client, lx2, ly2,
++										&end_surface, &sx2, &sy2)) {
++				sx2 = lx2;
++				sy2 = ly2;
++			}
++			uint32_t t = agent_now_ms();
++			uint32_t button = agent_button_code(jstr(params, "button"));
++			wlr_seat_pointer_notify_enter(server.seat, surface, sx1, sy1);
++			wlr_seat_pointer_notify_motion(server.seat, t, sx1, sy1);
++			wlr_seat_pointer_notify_button(
++				server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
++			const int steps = 12;
++			for (int i = 1; i <= steps; i++) {
++				double mx = sx1 + (sx2 - sx1) * i / steps;
++				double my = sy1 + (sy2 - sy1) * i / steps;
++				wlr_seat_pointer_notify_motion(server.seat, t + i * 10, mx,
++											   my);
++				wlr_seat_pointer_notify_frame(server.seat);
++			}
++			wlr_seat_pointer_notify_button(
++				server.seat, t + steps * 10 + 10, button,
++				WL_POINTER_BUTTON_STATE_RELEASED);
++			wlr_seat_pointer_notify_frame(server.seat);
++			agent_restore_pointer_focus();
++		} else {
++			bool locked = false;
++			Client *drag_target = agent_pointer_warp(x1, y1, &locked);
++			if (locked) {
++				agent_error(resp, "ERR_AGENT_LOCKED",
++							"window is protected by the human agent lock");
++				return NULL;
++			}
++			if (drag_target && !drag_target->isfocusing && drag_target->mon) {
++				set_selected_monitor(drag_target->mon);
++				client_focus(drag_target, 1);
++			}
++			uint32_t t = agent_now_ms();
++			uint32_t button = agent_button_code(jstr(params, "button"));
++			wlr_seat_pointer_notify_button(
++				server.seat, t, button, WL_POINTER_BUTTON_STATE_PRESSED);
++			const int steps = 12;
++			for (int i = 1; i <= steps; i++) {
++				double px = x1 + (x2 - x1) * i / steps;
++				double py = y1 + (y2 - y1) * i / steps;
++				wlr_cursor_warp(server.cursor, NULL, px, py);
++				struct wlr_surface *surface = NULL;
++				Client *c = NULL;
++				double sx = 0, sy = 0;
++				node_at_point(px, py, &surface, &c, NULL, NULL, &sx, &sy);
++				if (surface && !(c && c->agent_locked))
++					wlr_seat_pointer_notify_motion(server.seat, t + i * 10, sx,
++												   sy);
++				wlr_seat_pointer_notify_frame(server.seat);
++			}
++			wlr_seat_pointer_notify_button(
++				server.seat, t + steps * 10 + 10, button,
++				WL_POINTER_BUTTON_STATE_RELEASED);
 +			wlr_seat_pointer_notify_frame(server.seat);
 +		}
-+		wlr_seat_pointer_notify_button(
-+			server.seat, t + steps * 10 + 10, button,
-+			WL_POINTER_BUTTON_STATE_RELEASED);
-+		wlr_seat_pointer_notify_frame(server.seat);
 +	} else if (strcmp(action, "scroll") == 0) {
-+		bool locked = false;
-+		agent_pointer_warp(x, y, &locked);
-+		if (locked) {
-+			agent_error(resp, "ERR_AGENT_LOCKED",
-+						"window is protected by the human agent lock");
-+			return NULL;
-+		}
 +		double dx = jnum(params, "dx", 0);
 +		double dy = jnum(params, "dy", 0);
-+		uint32_t t = agent_now_ms();
-+		/* Clients such as Alacritty ignore sub-notch axis values.  Treat
-+		 * small deltas as wheel notches and scale them to the conventional
-+		 * 15 units per notch; larger deltas are passed through as pixels. */
-+		if (dy != 0) {
-+			int32_t disc;
-+			double val;
-+			if (fabs(dy) < 15.0) {
-+				disc = (int32_t)llround(dy);
-+				if (disc == 0)
-+					disc = dy > 0 ? 1 : -1;
-+				val = disc * 15.0;
-+			} else {
-+				disc = (int32_t)llround(dy / 15.0);
-+				val = dy;
++		if (background) {
++			struct wlr_surface *surface = NULL;
++			double sx = 0, sy = 0;
++			if (!agent_background_point(
++					explicit_client, x - explicit_client->geom.x,
++					y - explicit_client->geom.y, &surface, &sx, &sy)) {
++				agent_error(resp, "ERR_NO_WINDOW",
++							"point is not inside the window");
++				return NULL;
 +			}
-+			wlr_seat_pointer_notify_axis(
-+				server.seat, t, WL_POINTER_AXIS_VERTICAL_SCROLL, val, disc,
-+				WL_POINTER_AXIS_SOURCE_WHEEL,
-+				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-+		}
-+		if (dx != 0) {
-+			int32_t disc;
-+			double val;
-+			if (fabs(dx) < 15.0) {
-+				disc = (int32_t)llround(dx);
-+				if (disc == 0)
-+					disc = dx > 0 ? 1 : -1;
-+				val = disc * 15.0;
-+			} else {
-+				disc = (int32_t)llround(dx / 15.0);
-+				val = dx;
++			uint32_t t = agent_now_ms();
++			wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
++			wlr_seat_pointer_notify_motion(server.seat, t, sx, sy);
++			agent_emit_scroll(dx, dy, t);
++			wlr_seat_pointer_notify_frame(server.seat);
++			agent_restore_pointer_focus();
++		} else {
++			bool locked = false;
++			agent_pointer_warp(x, y, &locked);
++			if (locked) {
++				agent_error(resp, "ERR_AGENT_LOCKED",
++							"window is protected by the human agent lock");
++				return NULL;
 +			}
-+			wlr_seat_pointer_notify_axis(
-+				server.seat, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, val, disc,
-+				WL_POINTER_AXIS_SOURCE_WHEEL,
-+				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
++			uint32_t t = agent_now_ms();
++			agent_emit_scroll(dx, dy, t);
++			wlr_seat_pointer_notify_frame(server.seat);
 +		}
-+		wlr_seat_pointer_notify_frame(server.seat);
 +	} else {
 +		agent_error(resp, "ERR_UNKNOWN_ACTION", "unknown mouse action");
 +		return NULL;
@@ -768,6 +1059,12 @@ index 0000000..0a9a13a
 +/* ------------------------------------------------------------------------- */
 +/* Keyboard injection                                                        */
 +/* ------------------------------------------------------------------------- */
++
++/* Set while synthetic key events are being dispatched.  Used to stop agent
++ * input from reaching compositor keybindings such as toggle_agent_lock. */
++static bool agent_injecting_input = false;
++
++bool agent_input_in_progress(void) { return agent_injecting_input; }
 +
 +static bool agent_keymap_find(struct xkb_keymap *keymap, xkb_keysym_t sym,
 +							  xkb_keycode_t *out_kc, bool *out_shift) {
@@ -824,6 +1121,13 @@ index 0000000..0a9a13a
 +	wlr_seat_keyboard_notify_modifiers(server.seat, &mods);
 +}
 +
++/*
++ * Synthetic keys go straight to the focused surface via
++ * wlr_seat_keyboard_notify_key() and therefore never pass through
++ * handle_keyboard_key()/keybinding evaluation.  Do not route them through the
++ * physical keyboard path; keybind handlers guard against synthetic input with
++ * agent_input_in_progress().
++ */
 +static void agent_send_key(uint32_t keycode, bool pressed, uint32_t t) {
 +	/* wlr_seat_keyboard_notify_key() expects the Wayland/evdev keycode,
 +	 * while xkb keycodes are offset by 8. */
@@ -1049,14 +1353,61 @@ index 0000000..0a9a13a
 +	return true;
 +}
 +
++static cJSON *agent_keyboard_inject(const char *action, cJSON *params,
++									cJSON *resp) {
++	bool prev_injecting = agent_injecting_input;
++	agent_injecting_input = true;
++
++	if (strcmp(action, "type_text") == 0) {
++		const char *text = jstr(params, "text");
++		if (!text) {
++			agent_injecting_input = prev_injecting;
++			agent_error(resp, "ERR_INVALID_PARAMS", "missing text");
++			return NULL;
++		}
++		if (!agent_type_text(text)) {
++			agent_injecting_input = prev_injecting;
++			agent_error(resp, "ERR_NO_KEYBOARD", "no usable keymap");
++			return NULL;
++		}
++	} else if (strcmp(action, "key_combo") == 0 ||
++			   strcmp(action, "press_keys") == 0) {
++		const char *combo = jstr(params, "combo");
++		if (!combo)
++			combo = jstr(params, "keys");
++		if (!combo) {
++			agent_injecting_input = prev_injecting;
++			agent_error(resp, "ERR_INVALID_PARAMS", "missing combo");
++			return NULL;
++		}
++		if (!agent_press_combo(combo)) {
++			agent_injecting_input = prev_injecting;
++			agent_error(resp, "ERR_BAD_KEY", "unable to map key combo");
++			return NULL;
++		}
++	} else {
++		agent_injecting_input = prev_injecting;
++		agent_error(resp, "ERR_UNKNOWN_ACTION", "unknown keyboard action");
++		return NULL;
++	}
++
++	agent_injecting_input = prev_injecting;
++
++	cJSON *result = cJSON_CreateObject();
++	cJSON_AddStringToObject(result, "action", action);
++	return result;
++}
++
 +static cJSON *agent_do_input_keyboard(cJSON *params, cJSON *resp) {
 +	const char *action = jstr(params, "action");
 +	if (!action) {
 +		agent_error(resp, "ERR_INVALID_PARAMS", "missing action");
 +		return NULL;
 +	}
++	bool background = jbool(params, "background", false);
 +
 +	int wid = jint(params, "window_id", -1);
++	Client *target = NULL;
 +	if (wid >= 0) {
 +		Client *c = agent_client_by_id(wid);
 +		if (!c) {
@@ -1068,42 +1419,41 @@ index 0000000..0a9a13a
 +						"window is protected by the human agent lock");
 +			return NULL;
 +		}
-+		if (!c->isfocusing) {
++		target = c;
++		if (!background && !c->isfocusing) {
 +			set_selected_monitor(c->mon);
 +			client_focus(c, 1);
 +		}
 +	}
 +
-+	if (strcmp(action, "type_text") == 0) {
-+		const char *text = jstr(params, "text");
-+		if (!text) {
-+			agent_error(resp, "ERR_INVALID_PARAMS", "missing text");
-+			return NULL;
-+		}
-+		if (!agent_type_text(text)) {
-+			agent_error(resp, "ERR_NO_KEYBOARD", "no usable keymap");
-+			return NULL;
-+		}
-+	} else if (strcmp(action, "key_combo") == 0 ||
-+			   strcmp(action, "press_keys") == 0) {
-+		const char *combo = jstr(params, "combo");
-+		if (!combo)
-+			combo = jstr(params, "keys");
-+		if (!combo) {
-+			agent_error(resp, "ERR_INVALID_PARAMS", "missing combo");
-+			return NULL;
-+		}
-+		if (!agent_press_combo(combo)) {
-+			agent_error(resp, "ERR_BAD_KEY", "unable to map key combo");
-+			return NULL;
-+		}
-+	} else {
-+		agent_error(resp, "ERR_UNKNOWN_ACTION", "unknown keyboard action");
++	if (!background)
++		return agent_keyboard_inject(action, params, resp);
++
++	if (wid < 0 || !target) {
++		agent_error(resp, "ERR_INVALID_PARAMS",
++					"background requires window_id");
 +		return NULL;
 +	}
 +
-+	cJSON *result = cJSON_CreateObject();
-+	cJSON_AddStringToObject(result, "action", action);
++	struct wlr_surface *tsurf = client_surface(target);
++	if (!tsurf) {
++		agent_error(resp, "ERR_NO_WINDOW", "window has no surface");
++		return NULL;
++	}
++
++	struct wlr_surface *prev = server.seat->keyboard_state.focused_surface;
++	struct wlr_keyboard_modifiers mods = {0};
++	struct wlr_keyboard *kb =
++		server.keyboard_group ? server.keyboard_group->keyboard : NULL;
++	if (kb)
++		mods = kb->modifiers;
++
++	wlr_seat_keyboard_enter(server.seat, tsurf, NULL, 0, &mods);
++	cJSON *result = agent_keyboard_inject(action, params, resp);
++	if (prev)
++		wlr_seat_keyboard_enter(server.seat, prev, NULL, 0, &mods);
++	else
++		wlr_seat_keyboard_clear_focus(server.seat);
 +	return result;
 +}
 +
@@ -1208,21 +1558,51 @@ index 0000000..0a9a13a
 +	return true;
 +}
 +
++static int agent_memfd_create(const char *name) {
++#ifdef SYS_memfd_create
++	return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
++#else
++	return -1;
++#endif
++}
++
++static bool agent_write_all(int fd, const void *buf, size_t len) {
++	const uint8_t *p = buf;
++	size_t off = 0;
++	while (off < len) {
++		ssize_t n = write(fd, p + off, len - off);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return false;
++		}
++		if (n == 0)
++			return false;
++		off += (size_t)n;
++	}
++	return true;
++}
++
++static bool agent_clamp_crop(int full_w, int full_h, int *cx, int *cy, int *cw,
++							 int *ch) {
++	if (*cx < 0) {
++		*cw += *cx;
++		*cx = 0;
++	}
++	if (*cy < 0) {
++		*ch += *cy;
++		*cy = 0;
++	}
++	if (*cx + *cw > full_w)
++		*cw = full_w - *cx;
++	if (*cy + *ch > full_h)
++		*ch = full_h - *cy;
++	return *cw > 0 && *ch > 0;
++}
++
 +static bool agent_write_ppm(const char *path, uint8_t *pixels, int full_w,
 +							int full_h, int cx, int cy, int cw, int ch) {
-+	if (cx < 0) {
-+		cw += cx;
-+		cx = 0;
-+	}
-+	if (cy < 0) {
-+		ch += cy;
-+		cy = 0;
-+	}
-+	if (cx + cw > full_w)
-+		cw = full_w - cx;
-+	if (cy + ch > full_h)
-+		ch = full_h - cy;
-+	if (cw <= 0 || ch <= 0)
++	if (!agent_clamp_crop(full_w, full_h, &cx, &cy, &cw, &ch))
 +		return false;
 +
 +	FILE *f = fopen(path, "wb");
@@ -1249,7 +1629,39 @@ index 0000000..0a9a13a
 +	return true;
 +}
 +
-+static cJSON *agent_do_capture(cJSON *params, cJSON *resp) {
++static bool agent_write_ppm_fd(int fd, uint8_t *pixels, int full_w, int full_h,
++							   int cx, int cy, int cw, int ch) {
++	if (!agent_clamp_crop(full_w, full_h, &cx, &cy, &cw, &ch))
++		return false;
++
++	char header[64];
++	int n = snprintf(header, sizeof(header), "P6\n%d %d\n255\n", cw, ch);
++	if (n < 0 || (size_t)n >= sizeof(header))
++		return false;
++	if (!agent_write_all(fd, header, (size_t)n))
++		return false;
++
++	uint8_t *row = malloc((size_t)cw * 3);
++	if (!row)
++		return false;
++	for (int y = 0; y < ch; y++) {
++		uint8_t *src = pixels + ((size_t)(cy + y) * full_w + cx) * 4;
++		for (int x = 0; x < cw; x++) {
++			row[x * 3 + 0] = src[x * 4 + 2];
++			row[x * 3 + 1] = src[x * 4 + 1];
++			row[x * 3 + 2] = src[x * 4 + 0];
++		}
++		if (!agent_write_all(fd, row, (size_t)cw * 3)) {
++			free(row);
++			return false;
++		}
++	}
++	free(row);
++	return true;
++}
++
++static cJSON *agent_do_capture(cJSON *params, cJSON *resp, int *out_fd) {
++	*out_fd = -1;
 +	const char *mode = jstr(params, "mode");
 +	if (!mode)
 +		mode = "full";
@@ -1353,37 +1765,53 @@ index 0000000..0a9a13a
 +		ch = h;
 +	}
 +
-+	char path[256];
-+	const char *runtime = getenv("XDG_RUNTIME_DIR");
-+	if (!runtime || !*runtime)
-+		runtime = "/tmp";
-+	snprintf(path, sizeof(path), "%s/mango-agent-capture-%d-%u.ppm", runtime,
-+			 (int)getpid(), agent_capture_seq++);
-+
-+	bool wrote = agent_write_ppm(path, pixels, w, h, cx, cy, cw, ch);
-+	free(pixels);
-+	if (!wrote) {
-+		agent_error(resp, "ERR_CAPTURE", "failed to write capture");
++	/* Clamp the crop once and reuse the effective size for both transports. */
++	int ew = cw, eh = ch;
++	if (!agent_clamp_crop(w, h, &cx, &cy, &ew, &eh)) {
++		free(pixels);
++		agent_error(resp, "ERR_CAPTURE", "empty capture region");
 +		return NULL;
 +	}
 +
-+	/* Report the effective (clamped) crop size. */
-+	int ew = cw, eh = ch;
-+	if (cx < 0) {
-+		ew += cx;
-+		cx = 0;
++	bool want_shm = jbool(params, "shm", false);
++	int memfd = -1;
++	bool shm_ok = false;
++	if (want_shm) {
++		memfd = agent_memfd_create("mango-capture");
++		if (memfd >= 0) {
++			if (agent_write_ppm_fd(memfd, pixels, w, h, cx, cy, ew, eh) &&
++				lseek(memfd, 0, SEEK_SET) >= 0) {
++				shm_ok = true;
++			} else {
++				close(memfd);
++				memfd = -1;
++			}
++		}
 +	}
-+	if (cy < 0) {
-+		eh += cy;
-+		cy = 0;
++
++	char path[256];
++	if (!shm_ok) {
++		const char *runtime = getenv("XDG_RUNTIME_DIR");
++		if (!runtime || !*runtime)
++			runtime = "/tmp";
++		snprintf(path, sizeof(path), "%s/mango-agent-capture-%d-%u.ppm",
++				 runtime, (int)getpid(), agent_capture_seq++);
++		if (!agent_write_ppm(path, pixels, w, h, cx, cy, ew, eh)) {
++			free(pixels);
++			agent_error(resp, "ERR_CAPTURE", "failed to write capture");
++			return NULL;
++		}
 +	}
-+	if (cx + ew > w)
-+		ew = w - cx;
-+	if (cy + eh > h)
-+		eh = h - cy;
++	free(pixels);
 +
 +	cJSON *result = cJSON_CreateObject();
-+	cJSON_AddStringToObject(result, "path", path);
++	if (shm_ok) {
++		cJSON_AddBoolToObject(result, "shm", true);
++		*out_fd = memfd;
++	} else {
++		cJSON_AddStringToObject(result, "path", path);
++		cJSON_AddBoolToObject(result, "shm", false);
++	}
 +	cJSON_AddStringToObject(result, "format", "ppm");
 +	cJSON_AddNumberToObject(result, "width", ew > 0 ? ew : 0);
 +	cJSON_AddNumberToObject(result, "height", eh > 0 ? eh : 0);
@@ -1418,6 +1846,7 @@ index 0000000..0a9a13a
 +
 +	cJSON *result = NULL;
 +	bool locked = false;
++	int capture_fd = -1;
 +
 +	if (strcmp(method, "ping") == 0) {
 +		result = cJSON_CreateObject();
@@ -1436,7 +1865,7 @@ index 0000000..0a9a13a
 +	} else if (strcmp(method, "input_keyboard") == 0) {
 +		result = agent_do_input_keyboard(params, resp);
 +	} else if (strcmp(method, "capture") == 0) {
-+		result = agent_do_capture(params, resp);
++		result = agent_do_capture(params, resp, &capture_fd);
 +	} else if (strcmp(method, "get_lock_status") == 0) {
 +		result = agent_build_lock_status();
 +	} else {
@@ -1452,7 +1881,12 @@ index 0000000..0a9a13a
 +			agent_error(resp, "ERR_INTERNAL", "command failed");
 +	}
 +
-+	agent_send_json(ac->fd, resp);
++	if (capture_fd >= 0) {
++		agent_send_json_fd(ac->fd, resp, capture_fd);
++		close(capture_fd);
++	} else {
++		agent_send_json(ac->fd, resp);
++	}
 +	cJSON_Delete(resp);
 +}
 +
@@ -1643,10 +2077,10 @@ index 0000000..0a9a13a
 +	}
 +}
 diff --git a/src/config/parse_config.c b/src/config/parse_config.c
-index 644c2c6..1b0c2d3 100644
+index 644c2c6..ba773e2 100644
 --- a/src/config/parse_config.c
 +++ b/src/config/parse_config.c
-@@ -1284,6 +1284,17 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+@@ -1284,6 +1284,56 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
  		} else {
  			convert_hex_to_rgba(config->overlaycolor, color);
  		}
@@ -1661,10 +2095,67 @@ index 644c2c6..1b0c2d3 100644
 +		} else {
 +			convert_hex_to_rgba(config->agentlockcolor, color);
 +		}
++	} else if (strcmp(key, "agentlockrule") == 0) {
++		const char *pattern = value;
++		bool match_title = false;
++		if (strncmp(pattern, "app_id:", 7) == 0) {
++			pattern += 7;
++		} else if (strncmp(pattern, "appid:", 6) == 0) {
++			pattern += 6;
++		} else if (strncmp(pattern, "title:", 6) == 0) {
++			pattern += 6;
++			match_title = true;
++		}
++		if (*pattern == '\0') {
++			mango_error(false, WLR_ERROR,
++						"Invalid agentlockrule: empty pattern\n");
++			return false;
++		}
++
++		ConfigAgentLockRule *rules = realloc(
++			config->agentlock_rules,
++			(config->agentlock_rules_count + 1) * sizeof(ConfigAgentLockRule));
++		if (!rules) {
++			mango_error(false, WLR_ERROR,
++						"Failed to allocate memory for agent lock rules\n");
++			return false;
++		}
++		config->agentlock_rules = rules;
++
++		ConfigAgentLockRule *rule =
++			&config->agentlock_rules[config->agentlock_rules_count];
++		memset(rule, 0, sizeof(ConfigAgentLockRule));
++		rule->pattern = strdup(pattern);
++		if (!rule->pattern) {
++			mango_error(false, WLR_ERROR,
++						"Failed to allocate memory for agent lock rule "
++						"pattern\n");
++			return false;
++		}
++		rule->match_title = match_title;
++		config->agentlock_rules_count++;
  	} else if (strcmp(key, "monitorrule") == 0) {
  		config->monitor_rules =
  			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
-@@ -4312,6 +4323,10 @@ void set_value_default() {
+@@ -3456,6 +3506,17 @@ void free_config(void) {
+ 		config.window_rules_count = 0;
+ 	}
+ 
++	// Frees agentlock_rules.
++	if (config.agentlock_rules) {
++		for (i = 0; i < config.agentlock_rules_count; i++) {
++			if (config.agentlock_rules[i].pattern)
++				free(config.agentlock_rules[i].pattern);
++		}
++		free(config.agentlock_rules);
++		config.agentlock_rules = NULL;
++		config.agentlock_rules_count = 0;
++	}
++
+ 	// Frees device_rules.
+ 	if (config.device_rules) {
+ 		for (i = 0; i < config.device_rules_count; i++) {
+@@ -4312,6 +4373,10 @@ void set_value_default() {
  	config.overlaycolor[1] = 0xa5 / 255.0f;
  	config.overlaycolor[2] = 0x7c / 255.0f;
  	config.overlaycolor[3] = 1.0f;
@@ -1675,7 +2166,7 @@ index 644c2c6..1b0c2d3 100644
  }
  
  void set_default_key_bindings(Config *config) {
-@@ -4968,6 +4983,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
+@@ -4968,6 +5033,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
  		func = switch_layout;
  	} else if (strcmp(func_name, "togglefloating") == 0) {
  		func = toggle_floating;
@@ -1686,14 +2177,24 @@ index 644c2c6..1b0c2d3 100644
  		func = toggle_fullscreen;
  	} else if (strcmp(func_name, "togglefakefullscreen") == 0) {
 diff --git a/src/dispatch/bind.c b/src/dispatch/bind.c
-index 02e5654..2002666 100644
+index 02e5654..a9dffb8 100644
 --- a/src/dispatch/bind.c
 +++ b/src/dispatch/bind.c
-@@ -1830,6 +1830,19 @@ int32_t toggle_maximize_screen(const Arg *arg) {
+@@ -1,4 +1,5 @@
+ #include "mango/dispatch/bind.h"
++#include "mango/agent/agent.h"
+ #include "mango/animation/client.h"
+ #include "mango/common/log.h"
+ #include "mango/common/server.h"
+@@ -1830,6 +1831,23 @@ int32_t toggle_maximize_screen(const Arg *arg) {
  	return 0;
  }
  
 +int32_t toggle_agent_lock(const Arg *arg) {
++	/* The human owns this flag; synthetic input must never toggle it. */
++	if (agent_input_in_progress())
++		return 0;
++
 +	if (!server.selected_monitor)
 +		return 0;
 +
@@ -1879,10 +2380,16 @@ index 50f2269..0a88788 100644
  	wl_list_init(&server.keyboard_group->destroy.link);
  
 diff --git a/src/manage/client.c b/src/manage/client.c
-index 9cd1df1..d25ee37 100644
+index 9cd1df1..472ca36 100644
 --- a/src/manage/client.c
 +++ b/src/manage/client.c
-@@ -1194,7 +1194,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
+@@ -1,4 +1,5 @@
+ #include "mango/manage/client.h"
++#include "mango/agent/agent.h"
+ #include "mango/animation/client.h"
+ #include "mango/common/log.h"
+ #include "mango/common/server.h"
+@@ -1194,7 +1195,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
  
  float *get_border_color(Client *c) {
  
@@ -1893,3 +2400,11 @@ index 9cd1df1..d25ee37 100644
  		return config.bordercolor;
  	} else if (c->isurgent) {
  		return config.urgentcolor;
+@@ -2252,6 +2255,7 @@ void handle_client_map(struct wl_listener *listener, void *data) {
+ 	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+ 
+ 	// set border color
++	agent_apply_lock_rules(c);
+ 	client_update_border_color(c);
+ 
+ 	if (c->mon && c->mon->isoverview) {

@@ -33,3 +33,6 @@ src/
 
 # Legacy Rust prototype kept only on the maintainer's machine
 mango-mcp-server/
+
+# Local roadmap / scratch notes
+goal.md

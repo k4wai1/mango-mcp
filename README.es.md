@@ -6,6 +6,7 @@
 [![C / wlroots](https://img.shields.io/badge/C-wlroots-283593?logo=c&logoColor=white)](https://gitlab.freedesktop.org/wlroots/wlroots)
 [![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-6E56CF)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![E2E](https://github.com/k4wai1/mango-mcp/actions/workflows/e2e.yml/badge.svg)](https://github.com/k4wai1/mango-mcp/actions/workflows/e2e.yml)
 
 [Read in English](README.md)
 
@@ -16,6 +17,7 @@ Wayland aísla a los clientes a propósito: no hay captura global de pantalla ni
 ## Características clave
 
 - **Bajo consumo** — el lado del compositor son ~1.7k líneas de C; el servidor MCP sumó ~108 MiB de RSS en pruebas headless, y no se ejecuta nada si no se llama a una herramienta.
+- **Capturas sin copias extra** — las capturas se transfieren mediante `memfd` con `SCM_RIGHTS` por el socket del agente, con respaldo a archivo PPM para kernels antiguos o limitados.
 - **Seguridad dura en el compositor (`agent_locked`)** — la persona vincula `Super+Shift+L` para bloquear la ventana enfocada. Recibe un borde rojo, el agente obtiene `ERR_AGENT_LOCKED` y las capturas la pintan en negro (`srgb(0,0,0)`). El agente nunca puede desbloquearla.
 - **Híbrido AT-SPI2 + visión multimodal** — lee etiquetas, roles y texto del árbol de accesibilidad y recurre a `capture_screen` cuando una app no expone nada. Sin el peso de OCR/Tesseract.
 - **Coordenadas relativas a la ventana que funcionan** — `capture_screen` informa `origin_x/origin_y`, `original_w/h`, `captured_w/h` y `scale`; `mouse_*` acepta `window_id` más píxeles de la imagen y reescala automáticamente, incluso si la imagen se redujo.
@@ -54,6 +56,9 @@ Añade a `~/.config/mango/config.conf`:
 ```ini
 bind=SUPER,Shift,l,toggle_agent_lock,
 agentlockcolor=#e01b24
+# Ventanas que deben nacer bloqueadas para el agente (regex POSIX, sin distinguir mayúsculas):
+# agentlockrule=app_id:org.keepassxc.KeePassXC
+# agentlockrule=title:.*KeePass.*
 ```
 
 Para soporte AT-SPI2 (opcional, recomendado):
@@ -70,6 +75,15 @@ Reinicia MangoWC para que tomen efecto el binario y la configuración nuevos. El
 cd mcp-mango
 go build -o mcp-mango .
 ```
+
+O instala un binario estático precompilado desde una release (`CGO_ENABLED=0`, linux amd64/arm64):
+
+```sh
+curl -fL -o mcp-mango https://github.com/k4wai1/mango-mcp/releases/latest/download/mcp-mango-linux-amd64
+chmod +x mcp-mango
+```
+
+Los usuarios de Arch pueden ejecutar `makepkg -si` con el `PKGBUILD` incluido; el parche del compositor se instala en `/usr/share/mcp-mango/`.
 
 OpenCode (`~/.config/opencode/opencode.json`):
 
@@ -98,6 +112,18 @@ Clientes MCP genéricos:
 }
 ```
 
+## Entrada en segundo plano
+
+`mouse_action` y `keyboard_action` aceptan `background: true` junto con `window_id`. En este modo el compositor entrega los eventos sintéticos de puntero o teclado directamente a la ventana objetivo: el cursor físico no se mueve, el foco visual (`focused_id`, bordes) se conserva y el foco de teclado se redirige solo durante la llamada para restaurarse después a la superficie anterior. Es best-effort: si el punto solicitado no se puede resolver a la superficie de la ventana (por ejemplo, está ocluida o en un tag inactivo), la llamada devuelve un error en lugar de robar la entrada de la persona.
+
+```json
+{ "action": "move", "window_id": 42, "x": 10, "y": 10, "background": true }
+```
+
+## Flujo de trabajo con tag de agente
+
+Mantén las aplicaciones del agente en un tag dedicado para que nunca colisionen con las ventanas de la persona. Usa `workspace_action` con `switch_tag` para crear o cambiar a ese tag, y combínalo con `background: true` cuando el agente necesite escribir o hacer clic sin quitarle el foco a la persona. La persona puede seguir trabajando en otro tag mientras el agente controla sus propias aplicaciones en el tag de agente.
+
 ## Referencia de herramientas MCP
 
 | Categoría | Herramienta | Qué hace |
@@ -111,14 +137,9 @@ Clientes MCP genéricos:
 | | `extract_text` | Texto visible de una ventana vía AT-SPI2. |
 | | `click_element` | Clic en el centro de un elemento devuelto por `get_ui_tree`. |
 | | `find_and_click_text` | Busca texto en el árbol AT-SPI2 y hace clic. |
-| Ratón | `mouse_move` | Mueve el puntero a coordenadas globales o relativas a la ventana. |
-| | `mouse_click` | Clic izquierdo/derecho/central, doble o triple. |
-| | `mouse_drag` | Pulsa, arrastra y suelta entre dos puntos. |
-| | `mouse_scroll` | Scroll vertical y/u horizontal en un punto o ventana. |
-| Teclado | `type_text` | Escribe texto UTF-8 arbitrario en una ventana. |
-| | `press_keys` | Envía combinaciones como `ctrl+c`, `alt+Tab` o `Return`. |
-| Portapapeles | `clipboard_get` | Lee el portapapeles de Wayland como texto. |
-| | `clipboard_set` | Escribe texto en el portapapeles de Wayland. |
+| Ratón | `mouse_action` | Mueve, hace clic, arrastra o hace scroll con el puntero (coordenadas globales o relativas a la ventana). |
+| Teclado | `keyboard_action` | Escribe texto UTF-8 arbitrario o envía combinaciones como `ctrl+c`, `alt+Tab` o `Return`. |
+| Portapapeles | `clipboard` | Lee o escribe el portapapeles de Wayland como texto. |
 | Seguridad y espera | `get_lock_status` | Lista las ventanas protegidas por el bloqueo humano. |
 | | `wait_for` | Espera a una ventana, título/appid o texto AT-SPI2. |
 
@@ -130,7 +151,7 @@ Clientes MCP genéricos:
 - la ventana se dibuja con `agentlockcolor` (rojo por defecto) para que la persona siempre la vea;
 - `capture_screen` pinta la ventana en negro (`srgb(0,0,0)`), así sus píxeles nunca llegan al modelo.
 
-El flag solo se alterna con el binding `toggle_agent_lock` dentro del compositor. No existe un método de desbloqueo en el socket del agente, así que un agente que se comporte mal no puede levantarlo.
+El flag solo se alterna con el binding `toggle_agent_lock` dentro del compositor. No existe un método de desbloqueo en el socket del agente, así que un agente que se comporte mal no puede levantarlo. `agentlockrule` puede bloquear ventanas sensibles al nacer por app_id o título, además del atajo manual `Super+Shift+L`.
 
 ## Pruebas
 
@@ -140,6 +161,10 @@ cd mcp-mango
 ```
 
 El test E2E arranca un MangoWC headless privado, abre dos ventanas `foot`, maneja el servidor MCP por stdio y verifica la ruta del bloqueo humano (`ERR_AGENT_LOCKED` más una captura negra). Requiere `foot` e ImageMagick `convert`. Define `MANGO_BIN=/ruta/al/mango/parcheado` si el binario no está en el árbol de compilación del repositorio.
+
+### CI
+
+GitHub Actions compila el compositor parcheado con Nix (fijado al upstream `f81ab5f`) y ejecuta el test E2E headless en cada push, pull request y ejecución manual. El workflow vive en [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); un job de Go separado ejecuta `go vet`, `go test`, `go build` y `scripts/check-hooks.sh`.
 
 ## Licencia
 

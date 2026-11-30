@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +21,16 @@ type Image struct {
 }
 
 func decodePPM(path string) (*Image, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return decodePPMReader(f)
+}
+
+func decodePPMReader(r io.Reader) (*Image, error) {
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
