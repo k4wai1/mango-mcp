@@ -55,7 +55,7 @@ Add to `~/.config/mango/config.conf`:
 
 ```ini
 bind=SUPER,Shift,l,toggle_agent_lock,
-agentlockcolor=#e01b24
+agentlockcolor=0xe01b24ff
 # Windows that must be born agent-locked (POSIX regex, case-insensitive):
 # agentlockrule=app_id:org.keepassxc.KeePassXC
 # agentlockrule=title:.*KeePass.*

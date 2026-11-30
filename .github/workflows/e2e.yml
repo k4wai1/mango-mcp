@@ -61,6 +61,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y foot imagemagick
+      - name: Probe DRM device (best effort)
+        run: |
+          sudo modprobe vkms || true
+          sudo modprobe vgem || true
+          ls -l /dev/dri || true
       - name: Build mcp-mango
         run: cd mcp-mango && go build -o mcp-mango .
       - name: Run headless E2E
