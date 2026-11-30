@@ -56,7 +56,12 @@ if [ ! -S "$RT/mango-agent.sock" ]; then
     tail -20 "$WORK/mango.log"
     exit 1
 fi
-RSS_BEFORE=$(ps -o rss= -p "$MPID" | tr -d ' ')
+if ! kill -0 "$MPID" 2>/dev/null; then
+    echo "FAIL: compositor exited during startup"
+    tail -40 "$WORK/mango.log"
+    exit 1
+fi
+RSS_BEFORE=$(ps -o rss= -p "$MPID" 2>/dev/null | tr -d ' ' || true)
 echo "ok: headless compositor started (pid $MPID, RSS ${RSS_BEFORE} KiB)"
 
 if ! command -v foot >/dev/null 2>&1; then
@@ -76,6 +81,6 @@ E2E_RUNTIME=$RT E2E_MANGO_PID=$MPID E2E_MMSG=$MMSG_BIN E2E_MCP=$MCP_BIN \
 E2E_FOOT_A=$WORK/footA.txt E2E_FOOT_B=$WORK/footB.txt E2E_WORK=$WORK \
     python3 "$ROOT/mcp-mango/test/e2e.py"
 
-RSS_AFTER=$(ps -o rss= -p "$MPID" | tr -d ' ')
+RSS_AFTER=$(ps -o rss= -p "$MPID" 2>/dev/null | tr -d ' ' || true)
 echo "ok: compositor RSS before=${RSS_BEFORE} KiB after=${RSS_AFTER} KiB"
 
