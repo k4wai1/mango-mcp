@@ -11,6 +11,9 @@ func (s *Server) matchWindow(wid int, hasWid bool, title, appid, text string) (m
 		if !ok {
 			continue
 		}
+		if agentLocked(w) {
+			continue
+		}
 		idf, _ := w["id"].(float64)
 		id := int(idf)
 		if hasWid && id != wid {

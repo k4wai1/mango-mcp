@@ -22,6 +22,24 @@ Guidance for AI agents and contributors working on this repository.
 - Under Wayland, AT-SPI `SCREEN` extents are `0,0`; use `WINDOW` coordinates and
   pass `window_id` to the input tools.
 
+## Upstream hooks (keep minimal)
+
+The patch touches nine upstream files outside `src/agent/`; each hook is a
+single call or a small config/IPC addition so rebases stay cheap:
+
+| File | Hook |
+|---|---|
+| `src/main.c` | `agent_init()` / `agent_finish()` and the headless DRM fallback. |
+| `src/config/parse_config.c` + header | `agentlockcolor`, `agentlockrule` parsing and defaults. |
+| `src/dispatch/bind.c` + header | `toggle_agent_lock` binding (human only). |
+| `src/manage/client.c` + header | `agent_locked` field, red border, `agent_apply_lock_rules()` at map. |
+| `src/input/device.c` | Advertise pointer/keyboard caps on headless seats. |
+| `src/ipc/ipc.c` | Expose `agent_locked` in `get client`. |
+
+`scripts/check-hooks.sh` counts added `agent_*` call lines outside the agent
+module and fails at 100. Keep it green; move logic into `src/agent/agent.c`
+instead of growing upstream glue.
+
 ## Build and test
 
 ```sh
@@ -29,4 +47,6 @@ cd mcp-mango
 go vet ./...
 go build -o mcp-mango .
 ./test/e2e.sh        # headless; needs foot + ImageMagick convert
+
+../scripts/check-hooks.sh
 ```

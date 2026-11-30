@@ -292,13 +292,20 @@ func a11yAppNames(conn *dbus.Conn) []string {
 	return names
 }
 
-func (s *Server) traverse(conn *dbus.Conn, n a11yNode, depth, maxDepth, window int, out *[]Element) {
+func (s *Server) traverse(conn *dbus.Conn, n a11yNode, depth, maxDepth, window int, locked []map[string]any, out *[]Element) {
 	if depth > maxDepth {
 		return
 	}
 	name := a11yString(conn, n, "org.a11y.atspi.Accessible", "Name")
 	role := a11yRole(conn, n)
 	x, y, w, h := a11yExtents(conn, n)
+	if depth == 1 {
+		for _, lw := range locked {
+			if nodeMatchesWindow(name, x, y, w, h, lw) {
+				return
+			}
+		}
+	}
 	if name != "" && w > 0 && h > 0 {
 		el := Element{Name: name, Role: a11yRoleName(role), X: x, Y: y, W: w, H: h,
 			Enabled: true, window: window, service: n.service, path: string(n.path)}
@@ -306,7 +313,7 @@ func (s *Server) traverse(conn *dbus.Conn, n a11yNode, depth, maxDepth, window i
 		*out = append(*out, el)
 	}
 	for _, ch := range a11yChildren(conn, n) {
-		s.traverse(conn, ch, depth+1, maxDepth, window, out)
+		s.traverse(conn, ch, depth+1, maxDepth, window, locked, out)
 	}
 }
 
@@ -315,10 +322,14 @@ func (s *Server) a11yElements(wid, maxDepth int) ([]Element, error) {
 	if win == nil {
 		return nil, fmt.Errorf("window %d not found", wid)
 	}
+	if agentLocked(win) {
+		return nil, fmt.Errorf("ERR_AGENT_LOCKED: window %d is protected by the human agent lock", wid)
+	}
 	pid := 0
 	if f, ok := win["pid"].(float64); ok {
 		pid = int(f)
 	}
+	locked := s.lockedSiblings(pid, wid)
 	title, _ := win["title"].(string)
 	appid, _ := win["appid"].(string)
 	conn, err := openA11y()
@@ -335,7 +346,7 @@ func (s *Server) a11yElements(wid, maxDepth int) ([]Element, error) {
 		return nil, fmt.Errorf("no AT-SPI app matched pid=%d title=%q appid=%q; registered apps: %s", pid, title, appid, strings.Join(names, ", "))
 	}
 	out := []Element{}
-	s.traverse(conn, app, 0, maxDepth, wid, &out)
+	s.traverse(conn, app, 0, maxDepth, wid, locked, &out)
 	return out, nil
 }
 

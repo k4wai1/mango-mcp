@@ -3,7 +3,7 @@ package main
 func (s *Server) registerCoreCapture() {
 	s.add(&Tool{
 		Name:        "capture_screen",
-		Description: "Capture the full screen, a region (x,y,width,height) or one window_id. Locked windows are painted black. Returns an image plus metadata: origin_x/origin_y (global logical coords of the image top-left), original_w/original_h (pre-resize capture size in physical px), captured_w/captured_h (size of the returned image after max_width) and scale. Map image pixels to global coords with global = origin + pixel * original/captured. For a window, prefer mouse_* with window_id and image pixels (auto-scaled).",
+		Description: "Capture the full screen, a region (x,y,width,height) or one window_id. Locked windows are painted black. Returns an image plus metadata: origin_x/origin_y (global logical coords of the image top-left), original_w/original_h (pre-resize capture size in physical px), captured_w/captured_h (size of the returned image after max_width) and scale. Map image pixels to global coords with global = origin + pixel * original/captured. For a window, prefer mouse_action with window_id and image pixels (auto-scaled).",
 		InputSchema: schema(map[string]any{
 			"mode":      map[string]any{"type": "string", "enum": []string{"full", "region", "window"}},
 			"window_id": map[string]any{"type": "integer"},
