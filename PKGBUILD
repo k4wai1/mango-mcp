@@ -1,26 +1,26 @@
 # Maintainer: mango-mcp contributors
 pkgname=mcp-mango
-pkgver=0.1.0
+pkgver=1.00.0.19.6
 pkgrel=1
 pkgdesc="MCP server for AI computer-use on MangoWC (Wayland)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/k4wai1/mango-mcp"
 license=('MIT')
 depends=('glibc')
-makedepends=('go')
-# GitHub source tarball for the v0.1.0 tag. Replace SKIP with the real sha256
-# (updpkgsums) once the tag exists.
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+makedepends=('go' 'git')
+# Build from the release tag. A git source has no self-referential tarball
+# hash: the tag is created from this commit, so sha256sums stays SKIP.
+source=("$pkgname::git+$url.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
 build() {
-  cd "$srcdir/mango-mcp-$pkgver/mcp-mango"
+  cd "$srcdir/$pkgname/mcp-mango"
   export CGO_ENABLED=0
-  go build -trimpath -buildvcs=false -ldflags "-s -w" -o mcp-mango .
+  go build -trimpath -buildvcs=true -ldflags "-s -w" -o mcp-mango .
 }
 
 package() {
-  cd "$srcdir/mango-mcp-$pkgver"
+  cd "$srcdir/$pkgname"
   install -Dm755 mcp-mango/mcp-mango "$pkgdir/usr/bin/mcp-mango"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 mango-agent-control.patch "$pkgdir/usr/share/$pkgname/mango-agent-control.patch"
