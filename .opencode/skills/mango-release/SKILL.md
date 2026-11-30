@@ -17,8 +17,9 @@ v<ARCH>.<CORR>.<MANGO_MAJOR>.<MANGO_MINOR>.<MANGO_PATCH>
   the agent protocol, tool surface, security model or other externally visible
   contract changes incompatibly.
 - `CORR`: correction counter, exactly two zero-padded digits (`00`..`99`).
-  Increment for fixes and backward-compatible features. Reset to `00` when
-  `ARCH` or the MangoWC base changes.
+  Increment for fixes, backward-compatible features and MangoWC rebases.
+  It is a **monotonic counter per `ARCH`**: never reset it when the MangoWC
+  base changes. Reset to `00` only when `ARCH` changes.
 - `MANGO_*`: the exact MangoWC version the C patch targets, e.g. `0.19.6`.
   Read it from the real patch base (`AGENTS.md`, `.github/workflows/e2e.yml`,
   upstream tag), never guess.
@@ -29,8 +30,8 @@ Examples:
 |---|---|
 | First release, MCP arch 1, MangoWC 0.19.6 | `v1.00.0.19.6` |
 | Fix on the same base | `v1.01.0.19.6` |
-| Architecture change | `v2.00.0.19.6` |
-| Rebase to MangoWC 0.20.0 | `v1.00.0.20.0` |
+| Rebase to MangoWC 0.20.0 (CORR keeps counting) | `v1.02.0.20.0` |
+| Architecture change (CORR resets) | `v2.00.0.20.0` |
 
 The first release under this scheme is `v1.00.0.19.6`.
 
@@ -42,20 +43,30 @@ Rules:
 - The release workflow triggers on `v*`, so the new scheme works unchanged.
 - Do not tag without explicit user approval.
 
+## Repository layout
+
+- `agent/` — editable C sources for the compositor module.
+- `patches/mango-hooks.patch` — minimal upstream hooks only.
+- `scripts/apply-patch.sh` — copy `agent/` and apply the hooks to a checkout.
+- `scripts/build-combined-patch.sh` — produce the release
+  `mango-agent-control.patch`; the file is not tracked.
+
 ## Preconditions
 
 - `main` CI is green: Go job (`vet`, `test`, `build`, hook budget) and the
   Headless E2E job, including `nix build .#mango` on the pinned MangoWC.
 - Locally: `go vet ./...`, `go test ./...`, `./mcp-mango/test/e2e.sh`,
-  `scripts/check-hooks.sh`, and `git apply --check` of
-  `mango-agent-control.patch` on a clean checkout of the pinned upstream tag.
+  `scripts/check-hooks.sh`, `scripts/apply-patch.sh` on a clean checkout of the
+  pinned upstream tag, and `scripts/build-combined-patch.sh` followed by
+  `git apply --check` of the generated `mango-agent-control.patch`.
 - The `MANGO_*` components match the actual patch base.
 
 ## Release checklist
 
 1. If the MangoWC base changed, do this first: update the pin in
-   `.github/workflows/e2e.yml`, `AGENTS.md`, `README.md`, `README.es.md`;
-   rebase/regenerate `mango-agent-control.patch`; rebuild and run the E2E.
+   `.github/workflows/e2e.yml`, `.github/workflows/release.yml`, `AGENTS.md`,
+   `README.md`, `README.es.md`; adapt `patches/mango-hooks.patch` and the C in
+   `agent/`; rebuild and run the E2E.
 2. Propose the next version to the user and get approval.
 3. Bump the version in:
    - `mcp-mango/main.go` (`serverVersion` constant used by `initialize`).
@@ -95,5 +106,7 @@ Rules:
   `vcs.revision`.
 - Never commit `src/`, `goal.md`, logs, build outputs or local binaries.
 - Keep upstream hooks minimal; `scripts/check-hooks.sh` must stay far below 100.
-- The compositor is distributed as `mango-agent-control.patch` plus
-  `PKGBUILD`; only `mcp-mango` ships prebuilt static binaries.
+- The compositor is distributed as the `agent/` sources plus
+  `patches/mango-hooks.patch` (and `scripts/apply-patch.sh`); releases also
+  attach a generated single-file `mango-agent-control.patch`. Only `mcp-mango`
+  ships prebuilt static binaries.

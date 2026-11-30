@@ -28,11 +28,15 @@ logs/
 mesa-24/
 mesa-dl/
 
-# Heavy vendored upstream checkouts: the compositor deliverable is the patch
-src/
+# Heavy vendored upstream checkouts: the compositor deliverable is agent/ plus
+# patches/mango-hooks.patch (root src/ only; keep agent/src/ tracked)
+/src/
 
 # Legacy Rust prototype kept only on the maintainer's machine
 mango-mcp-server/
 
 # Local roadmap / scratch notes
 goal.md
+
+# Generated single-file compositor patch (attached to releases)
+mango-agent-control.patch
