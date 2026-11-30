@@ -24,7 +24,7 @@ chmod 700 "$RT"
 
 mkdir -p "$WORK/home/.config/mango"
 cat > "$WORK/home/.config/mango/config.conf" <<'EOF'
-agentlockcolor=#e01b24
+agentlockcolor=0xe01b24ff
 agentlockrule=app_id:footC
 EOF
 export HOME="$WORK/home"

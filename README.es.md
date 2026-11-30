@@ -55,7 +55,7 @@ Añade a `~/.config/mango/config.conf`:
 
 ```ini
 bind=SUPER,Shift,l,toggle_agent_lock,
-agentlockcolor=#e01b24
+agentlockcolor=0xe01b24ff
 # Ventanas que deben nacer bloqueadas para el agente (regex POSIX, sin distinguir mayúsculas):
 # agentlockrule=app_id:org.keepassxc.KeePassXC
 # agentlockrule=title:.*KeePass.*
