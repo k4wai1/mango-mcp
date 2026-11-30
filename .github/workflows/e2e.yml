@@ -75,4 +75,12 @@ jobs:
           export MMSG_BIN="$GITHUB_WORKSPACE/mangowc/result/bin/mmsg"
           export MCP_BIN="$GITHUB_WORKSPACE/mcp-mango/mcp-mango"
           cd mcp-mango
-          ./test/e2e.sh
+          for dev in /dev/dri/card0 /dev/dri/card1 /dev/dri/card2 /dev/dri/renderD128; do
+            [ -e "$dev" ] || continue
+            echo "--- E2E with MANGO_AGENT_DRM_DEVICE=$dev"
+            if MANGO_AGENT_DRM_DEVICE="$dev" ./test/e2e.sh; then
+              exit 0
+            fi
+          done
+          echo "FAIL: no usable DRM node for the headless E2E"
+          exit 1
