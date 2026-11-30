@@ -27,7 +27,7 @@ jobs:
         working-directory: mcp-mango
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} \
-            go build -trimpath -buildvcs=false -ldflags "-s -w" \
+            go build -trimpath -buildvcs=true -ldflags "-s -w" \
             -o ../dist/mcp-mango-linux-${{ matrix.goarch }} .
 
       - uses: actions/upload-artifact@v4
