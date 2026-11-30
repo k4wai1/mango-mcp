@@ -74,6 +74,9 @@ jobs:
           export MANGO_BIN="$GITHUB_WORKSPACE/mangowc/result/bin/mango"
           export MMSG_BIN="$GITHUB_WORKSPACE/mangowc/result/bin/mmsg"
           export MCP_BIN="$GITHUB_WORKSPACE/mcp-mango/mcp-mango"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+          export GALLIUM_DRIVER=llvmpipe
           cd mcp-mango
           for dev in /dev/dri/card0 /dev/dri/card1 /dev/dri/card2 /dev/dri/renderD128; do
             [ -e "$dev" ] || continue
