@@ -65,6 +65,7 @@ jobs:
         run: |
           sudo modprobe vkms || true
           sudo modprobe vgem || true
+          sudo chmod 666 /dev/dri/renderD* /dev/dri/card* || true
           ls -l /dev/dri || true
       - name: Build mcp-mango
         run: cd mcp-mango && go build -o mcp-mango .
