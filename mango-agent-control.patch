@@ -32,11 +32,11 @@ index 0000000..886426c
 +bool agent_input_in_progress(void);
 +
 +#endif
-diff --git a/include/mango/config/parse_config.h b/include/mango/config/parse_config.h
-index 220325b..8735887 100644
---- a/include/mango/config/parse_config.h
-+++ b/include/mango/config/parse_config.h
-@@ -160,6 +160,11 @@ typedef struct {
+diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
+index a94b79a..2b8c808 100644
+--- a/include/mango/config/parse.h
++++ b/include/mango/config/parse.h
+@@ -209,6 +209,11 @@ typedef struct {
  	KeyBinding globalkeybinding;
  } ConfigWinRule;
  
@@ -48,7 +48,7 @@ index 220325b..8735887 100644
  typedef struct {
  	char *type;
  	char *value;
-@@ -487,6 +492,7 @@ typedef struct {
+@@ -579,6 +584,7 @@ typedef struct {
  	float scratchpadcolor[4];
  	float globalcolor[4];
  	float overlaycolor[4];
@@ -56,7 +56,7 @@ index 220325b..8735887 100644
  
  	int32_t log_level;
  	uint32_t capslock;
-@@ -500,6 +506,9 @@ typedef struct {
+@@ -592,6 +598,9 @@ typedef struct {
  	ConfigWinRule *window_rules;
  	int32_t window_rules_count;
  
@@ -67,22 +67,22 @@ index 220325b..8735887 100644
  	int32_t monitor_rules_count;	  // count
  
 diff --git a/include/mango/dispatch/bind.h b/include/mango/dispatch/bind.h
-index e76405b..88d079b 100644
+index 9366193..a49aba5 100644
 --- a/include/mango/dispatch/bind.h
 +++ b/include/mango/dispatch/bind.h
-@@ -60,6 +60,7 @@ int32_t toggle_floating(const Arg *arg);
- int32_t toggle_fullscreen(const Arg *arg);
+@@ -68,6 +68,7 @@ int32_t toggle_fullscreen(const Arg *arg);
  int32_t toggle_maximize_screen(const Arg *arg);
  int32_t toggle_gaps(const Arg *arg);
+ int32_t toggle_group_bar(const Arg *arg);
 +int32_t toggle_agent_lock(const Arg *arg);
  int32_t tag_monitor(const Arg *arg);
  int32_t spawn(const Arg *arg);
  int32_t spawn_shell(const Arg *arg);
 diff --git a/include/mango/manage/client.h b/include/mango/manage/client.h
-index 1c007ab..30db4ff 100644
+index 74f5d1a..c980f9a 100644
 --- a/include/mango/manage/client.h
 +++ b/include/mango/manage/client.h
-@@ -210,6 +210,10 @@ struct Client {
+@@ -212,6 +212,10 @@ struct Client {
  	int32_t allow_shortcuts_inhibit;
  	float scroller_proportion_single;
  	bool isfocusing;
@@ -95,7 +95,7 @@ index 1c007ab..30db4ff 100644
  	bool enable_drop_area_draw;
 diff --git a/src/agent/agent.c b/src/agent/agent.c
 new file mode 100644
-index 0000000..0798c47
+index 0000000..3ec9220
 --- /dev/null
 +++ b/src/agent/agent.c
 @@ -0,0 +1,1977 @@
@@ -106,7 +106,7 @@ index 0000000..0798c47
 +#include "mango/animation/client.h"
 +#include "mango/common/log.h"
 +#include "mango/common/server.h"
-+#include "mango/config/parse_config.h"
++#include "mango/config/parse.h"
 +#include "mango/dispatch/bind.h"
 +#include "mango/ext-protocol/text-input.h"
 +#include "mango/input/keyboard.h"
@@ -507,17 +507,17 @@ index 0000000..0798c47
 +		toggle_floating(&(Arg){.tc = c});
 +	} else if (strcmp(action, "move") == 0) {
 +		if (!c->isfloating)
-+			client_set_floating(c, 1);
++			client_set_floating(c, 1, true);
 +		struct wlr_box box = c->geom;
 +		box.x = jint(params, "x", box.x);
 +		box.y = jint(params, "y", box.y);
 +		if (jbool(params, "clamp", true))
 +			agent_clamp_to_monitor(c, &box);
 +		c->float_geom = box;
-+		resize(c, box, 1);
++		resize(c, box, (ResizeOpts){.interact = 1});
 +	} else if (strcmp(action, "resize") == 0) {
 +		if (!c->isfloating)
-+			client_set_floating(c, 1);
++			client_set_floating(c, 1, true);
 +		struct wlr_box box = c->geom;
 +		box.width = jint(params, "width", box.width);
 +		box.height = jint(params, "height", box.height);
@@ -528,7 +528,7 @@ index 0000000..0798c47
 +		if (jbool(params, "clamp", true))
 +			agent_clamp_to_monitor(c, &box);
 +		c->float_geom = box;
-+		resize(c, box, 1);
++		resize(c, box, (ResizeOpts){.interact = 1});
 +	} else if (strcmp(action, "move_to_tag") == 0) {
 +		int tag = jint(params, "tag", 0);
 +		if (tag < 1 || tag > 32) {
@@ -2076,11 +2076,47 @@ index 0000000..0798c47
 +		agent_path[0] = '\0';
 +	}
 +}
-diff --git a/src/config/parse_config.c b/src/config/parse_config.c
-index 644c2c6..ba773e2 100644
---- a/src/config/parse_config.c
-+++ b/src/config/parse_config.c
-@@ -1284,6 +1284,56 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+diff --git a/src/config/binding_parse.c b/src/config/binding_parse.c
+index 06732c4..41d6ecb 100644
+--- a/src/config/binding_parse.c
++++ b/src/config/binding_parse.c
+@@ -716,6 +716,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
+ 		func = switch_layout;
+ 	} else if (strcmp(func_name, "togglefloating") == 0) {
+ 		func = toggle_floating;
++	} else if (strcmp(func_name, "toggle_agent_lock") == 0 ||
++			   strcmp(func_name, "toggleagentlock") == 0) {
++		func = toggle_agent_lock;
+ 	} else if (strcmp(func_name, "togglefullscreen") == 0) {
+ 		func = toggle_fullscreen;
+ 	} else if (strcmp(func_name, "togglefakefullscreen") == 0) {
+diff --git a/src/config/cleanup.c b/src/config/cleanup.c
+index e3f6122..8aacbdd 100644
+--- a/src/config/cleanup.c
++++ b/src/config/cleanup.c
+@@ -51,6 +51,17 @@ void free_config(void) {
+ 		config.window_rules_count = 0;
+ 	}
+ 
++	// Frees agentlock_rules.
++	if (config.agentlock_rules) {
++		for (i = 0; i < config.agentlock_rules_count; i++) {
++			if (config.agentlock_rules[i].pattern)
++				free(config.agentlock_rules[i].pattern);
++		}
++		free(config.agentlock_rules);
++		config.agentlock_rules = NULL;
++		config.agentlock_rules_count = 0;
++	}
++
+ 	// Frees device_rules.
+ 	if (config.device_rules) {
+ 		for (i = 0; i < config.device_rules_count; i++) {
+diff --git a/src/config/option_defs.c b/src/config/option_defs.c
+index 41bde5d..78c21c5 100644
+--- a/src/config/option_defs.c
++++ b/src/config/option_defs.c
+@@ -1246,6 +1246,56 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
  		} else {
  			convert_hex_to_rgba(config->overlaycolor, color);
  		}
@@ -2089,7 +2125,7 @@ index 644c2c6..ba773e2 100644
 +		if (color == -1) {
 +			mango_error(false, WLR_ERROR,
 +						"Invalid agentlockcolor "
-+						"format: %s\n",
++						"format: \033[1m\033[31m%s\033[0m\n",
 +						value);
 +			return false;
 +		} else {
@@ -2134,28 +2170,10 @@ index 644c2c6..ba773e2 100644
 +		}
 +		rule->match_title = match_title;
 +		config->agentlock_rules_count++;
- 	} else if (strcmp(key, "monitorrule") == 0) {
+ 	} else if (strcmp(key, "monitor_rule") == 0) {
  		config->monitor_rules =
  			realloc(config->monitor_rules, (config->monitor_rules_count + 1) *
-@@ -3456,6 +3506,17 @@ void free_config(void) {
- 		config.window_rules_count = 0;
- 	}
- 
-+	// Frees agentlock_rules.
-+	if (config.agentlock_rules) {
-+		for (i = 0; i < config.agentlock_rules_count; i++) {
-+			if (config.agentlock_rules[i].pattern)
-+				free(config.agentlock_rules[i].pattern);
-+		}
-+		free(config.agentlock_rules);
-+		config.agentlock_rules = NULL;
-+		config.agentlock_rules_count = 0;
-+	}
-+
- 	// Frees device_rules.
- 	if (config.device_rules) {
- 		for (i = 0; i < config.device_rules_count; i++) {
-@@ -4312,6 +4373,10 @@ void set_value_default() {
+@@ -2875,6 +2925,10 @@ void set_value_default() {
  	config.overlaycolor[1] = 0xa5 / 255.0f;
  	config.overlaycolor[2] = 0x7c / 255.0f;
  	config.overlaycolor[3] = 1.0f;
@@ -2165,19 +2183,9 @@ index 644c2c6..ba773e2 100644
 +	config.agentlockcolor[3] = 1.0f;
  }
  
- void set_default_key_bindings(Config *config) {
-@@ -4968,6 +5033,9 @@ FuncType parse_func_name(char *func_name, Arg *arg, char *arg_value,
- 		func = switch_layout;
- 	} else if (strcmp(func_name, "togglefloating") == 0) {
- 		func = toggle_floating;
-+	} else if (strcmp(func_name, "toggle_agent_lock") == 0 ||
-+			   strcmp(func_name, "toggleagentlock") == 0) {
-+		func = toggle_agent_lock;
- 	} else if (strcmp(func_name, "togglefullscreen") == 0) {
- 		func = toggle_fullscreen;
- 	} else if (strcmp(func_name, "togglefakefullscreen") == 0) {
+ void override_config(void) {
 diff --git a/src/dispatch/bind.c b/src/dispatch/bind.c
-index 02e5654..a9dffb8 100644
+index e4585c0..be4ec61 100644
 --- a/src/dispatch/bind.c
 +++ b/src/dispatch/bind.c
 @@ -1,4 +1,5 @@
@@ -2186,7 +2194,7 @@ index 02e5654..a9dffb8 100644
  #include "mango/animation/client.h"
  #include "mango/common/log.h"
  #include "mango/common/server.h"
-@@ -1830,6 +1831,23 @@ int32_t toggle_maximize_screen(const Arg *arg) {
+@@ -1940,6 +1941,23 @@ int32_t toggle_maximize_screen(const Arg *arg) {
  	return 0;
  }
  
@@ -2211,7 +2219,7 @@ index 02e5654..a9dffb8 100644
  	if (!server.selected_monitor)
  		return 0;
 diff --git a/src/input/device.c b/src/input/device.c
-index 241019a..ffd7a09 100644
+index f46f762..99dd2cc 100644
 --- a/src/input/device.c
 +++ b/src/input/device.c
 @@ -91,6 +91,18 @@ void update_seat_capabilities(void) {
@@ -2234,11 +2242,11 @@ index 241019a..ffd7a09 100644
  }
  
 diff --git a/src/ipc/ipc.c b/src/ipc/ipc.c
-index 8839228..8936910 100644
+index 593f31e..0edc0bb 100644
 --- a/src/ipc/ipc.c
 +++ b/src/ipc/ipc.c
-@@ -571,6 +571,7 @@ cJSON *build_client_json(Client *c) {
- 	cJSON_AddBoolToObject(obj, "is_group", c->group_prev || c->group_next);
+@@ -594,6 +594,7 @@ cJSON *build_client_json(Client *c) {
+ 						  client_is_group_member(c) && c->is_group_focus);
  	cJSON_AddBoolToObject(obj, "is_visible", c->mon && VISIBLEON(c, c->mon));
  	cJSON_AddBoolToObject(obj, "is_focused", c->isfocusing);
 +	cJSON_AddBoolToObject(obj, "agent_locked", c->agent_locked);
@@ -2246,7 +2254,7 @@ index 8839228..8936910 100644
  	cJSON_AddBoolToObject(obj, "is_floating", c->isfloating);
  	cJSON_AddBoolToObject(obj, "is_maximized", c->ismaximizescreen);
 diff --git a/src/main.c b/src/main.c
-index 50f2269..0a88788 100644
+index 5f08dc7..a9683a3 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -2,6 +2,7 @@
@@ -2254,18 +2262,18 @@ index 50f2269..0a88788 100644
   */
  #include "mango/animation/common.h"
 +#include "mango/agent/agent.h"
+ #include "mango/common/input-event-codes.h"
  #include "mango/common/log.h"
  #include "mango/common/server.h"
- #include "mango/common/util.h"
-@@ -204,6 +205,7 @@ void cleanup(void) {
+@@ -246,6 +247,7 @@ void cleanup(void) {
  	unset_activation_env();
  
  	ipc_cleanup();
 +	agent_finish();
+ 	config_watcher_destroy();
+ 	config_error_nag_destroy();
  	cleanup_listeners();
- #ifdef XWAYLAND
- 	wlr_xwayland_destroy(server.xwayland);
-@@ -333,6 +335,57 @@ cleanup:
+@@ -389,6 +391,57 @@ cleanup:
  	free(env_unset_keys);
  }
  
@@ -2323,15 +2331,15 @@ index 50f2269..0a88788 100644
  void run(char *startup_cmd, int readiness_fd) {
  	/* Add a Unix socket to the Wayland display. */
  	const char *socket = wl_display_add_socket_auto(server.display);
-@@ -452,6 +505,7 @@ void setup(void) {
- 	server.event_loop = wl_display_get_event_loop(server.display);
+@@ -505,6 +558,7 @@ void setup(void) {
  
  	ipc_init(server.event_loop);
+ 	config_watcher_init(server.event_loop);
 +	agent_init(server.event_loop);
  
  	server.tablet_manager = wlr_tablet_v2_create(server.display);
  	/* The backend is a wlroots feature which abstracts the underlying input
-@@ -487,7 +541,7 @@ void setup(void) {
+@@ -540,7 +594,7 @@ void setup(void) {
  							   &server.layers_wrap[LyrBlock]->node);
  
  	/* Create a renderer with the default implementation */
@@ -2340,7 +2348,7 @@ index 50f2269..0a88788 100644
  		die("couldn't create renderer");
  
  	if (server.renderer->features.input_color_transform) {
-@@ -542,16 +596,23 @@ void setup(void) {
+@@ -595,16 +649,23 @@ void setup(void) {
  	 * integrate it with wlr_scene. */
  	wlr_renderer_init_wl_shm(server.renderer, server.display);
  
@@ -2371,7 +2379,7 @@ index 50f2269..0a88788 100644
  		server.renderer->features.timeline && server.backend->features.timeline)
  		wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, drm_fd);
  
-@@ -812,6 +873,7 @@ void setup(void) {
+@@ -875,6 +936,7 @@ void setup(void) {
  	wl_signal_add(&server.seat->events.start_drag, &server.start_drag_listener);
  
  	server.keyboard_group = keyboard_group_create();
@@ -2380,16 +2388,16 @@ index 50f2269..0a88788 100644
  	wl_list_init(&server.keyboard_group->destroy.link);
  
 diff --git a/src/manage/client.c b/src/manage/client.c
-index 9cd1df1..472ca36 100644
+index 2e802a3..59cdc76 100644
 --- a/src/manage/client.c
 +++ b/src/manage/client.c
 @@ -1,4 +1,5 @@
  #include "mango/manage/client.h"
 +#include "mango/agent/agent.h"
  #include "mango/animation/client.h"
+ #include "mango/common/input-event-codes.h"
  #include "mango/common/log.h"
- #include "mango/common/server.h"
-@@ -1194,7 +1195,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
+@@ -1315,7 +1316,9 @@ Client *get_next_stack_client(Client *c, bool reverse) {
  
  float *get_border_color(Client *c) {
  
@@ -2400,7 +2408,7 @@ index 9cd1df1..472ca36 100644
  		return config.bordercolor;
  	} else if (c->isurgent) {
  		return config.urgentcolor;
-@@ -2252,6 +2255,7 @@ void handle_client_map(struct wl_listener *listener, void *data) {
+@@ -2453,6 +2456,7 @@ void handle_client_map(struct wl_listener *listener, void *data) {
  	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
  
  	// set border color

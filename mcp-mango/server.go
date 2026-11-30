@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 )
 
 type Content struct {
@@ -87,6 +88,7 @@ func (s *Server) listTools() map[string]any {
 	for _, t := range s.tools {
 		list = append(list, t)
 	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return map[string]any{"tools": list}
 }
 

@@ -31,6 +31,13 @@ func TestToolSurface(t *testing.T) {
 		}
 	}
 
+	list := s.listTools()["tools"].([]*Tool)
+	for i := 1; i < len(list); i++ {
+		if list[i-1].Name >= list[i].Name {
+			t.Fatalf("tools/list is not sorted by name: %q before %q", list[i-1].Name, list[i].Name)
+		}
+	}
+
 	removed := []string{
 		"mouse_move",
 		"mouse_click",

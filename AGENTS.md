@@ -4,7 +4,7 @@ Guidance for AI agents and contributors working on this repository.
 
 ## What this repository ships
 
-- `mango-agent-control.patch` — minimal C patch for MangoWC (upstream `f81ab5f`).
+- `mango-agent-control.patch` — minimal C patch for MangoWC (upstream `0.19.6`).
 - `mcp-mango/` — Go MCP server (stdio JSON-RPC; NDJSON over the agent socket).
 - `README.md` / `README.es.md` — user documentation.
 
