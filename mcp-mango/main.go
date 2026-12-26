@@ -27,7 +27,7 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-const serverVersion = "1.01.0.19.6"
+const serverVersion = "1.02.0.19.22"
 
 func main() {
 	agent := NewAgent()

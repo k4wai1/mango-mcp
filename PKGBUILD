@@ -1,6 +1,6 @@
 # Maintainer: mango-mcp contributors
 pkgname=mcp-mango
-pkgver=1.01.0.19.6
+pkgver=1.02.0.19.22
 pkgrel=1
 pkgdesc="MCP server for AI computer-use on MangoWC (Wayland)"
 arch=('x86_64' 'aarch64')
