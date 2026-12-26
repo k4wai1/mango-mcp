@@ -6,7 +6,7 @@ Guidance for AI agents and contributors working on this repository.
 
 - `agent/` — real C sources for the compositor agent module (`src/agent.c`,
   `include/mango/agent/agent.h`).
-- `patches/mango-hooks.patch` — minimal upstream hooks for MangoWC `0.19.6`.
+- `patches/mango-hooks.patch` — minimal upstream hooks for MangoWC `0.19.22`.
 - `scripts/apply-patch.sh` — copy `agent/` into a MangoWC checkout and apply the
   hooks (idempotent).
 - `scripts/build-combined-patch.sh` — generate the single-file

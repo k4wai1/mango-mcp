@@ -43,7 +43,7 @@ El parche en C solo despacha: valida la petición, inyecta entrada a través de 
 git clone https://github.com/mangowm/mango
 git clone https://github.com/k4wai1/mango-mcp
 cd mango
-git checkout 0.19.6
+git checkout 0.19.22
 ../mango-mcp/scripts/apply-patch.sh .
 meson setup build --buildtype=release
 ninja -C build
@@ -170,7 +170,7 @@ El test E2E arranca un MangoWC headless privado, abre dos ventanas `foot`, manej
 
 ### CI
 
-GitHub Actions compila el compositor parcheado con Nix (fijado al upstream `0.19.6`, con el módulo del agente aplicado vía `scripts/apply-patch.sh`) y ejecuta el test E2E headless en cada push, pull request y ejecución manual. El workflow vive en [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); un job de Go separado ejecuta `go vet`, `go test`, `go build` y `scripts/check-hooks.sh`. Los runners alojados por GitHub no tienen un nodo DRM con EGL, así que el paso E2E se omite allí con un aviso; una ejecución manual fija `E2E_STRICT=1` y falla si el runner no puede ejecutarlo.
+GitHub Actions compila el compositor parcheado con Nix (fijado al upstream `0.19.22`, con el módulo del agente aplicado vía `scripts/apply-patch.sh`) y ejecuta el test E2E headless en cada push, pull request y ejecución manual. El workflow vive en [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml); un job de Go separado ejecuta `go vet`, `go test`, `go build` y `scripts/check-hooks.sh`. Los runners alojados por GitHub no tienen un nodo DRM con EGL, así que el paso E2E se omite allí con un aviso; una ejecución manual fija `E2E_STRICT=1` y falla si el runner no puede ejecutarlo.
 
 ## Licencia
 

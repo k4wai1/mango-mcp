@@ -391,7 +391,7 @@ static cJSON *agent_do_window_action(cJSON *params, cJSON *resp, bool *locked) {
 
 	if (strcmp(action, "focus") == 0) {
 		set_selected_monitor(c->mon);
-		client_focus(c, 1);
+		client_focus(c, (FocusOpts){.lift = true});
 	} else if (strcmp(action, "close") == 0) {
 		kill_client(&(Arg){.tc = c});
 	} else if (strcmp(action, "minimize") == 0) {
@@ -506,7 +506,7 @@ static cJSON *agent_do_workspace_action(cJSON *params, cJSON *resp) {
 			if (name && m->wlr_output &&
 				strcmp(m->wlr_output->name, name) == 0) {
 				set_selected_monitor(m);
-				client_focus(client_focus_top(m), 1);
+				client_focus(client_focus_top(m), (FocusOpts){.lift = true});
 				found = true;
 				break;
 			}
@@ -820,7 +820,7 @@ static cJSON *agent_do_input_mouse(cJSON *params, cJSON *resp) {
 			}
 			if (target && !target->isfocusing && target->mon) {
 				set_selected_monitor(target->mon);
-				client_focus(target, 1);
+				client_focus(target, (FocusOpts){.lift = true});
 			}
 			uint32_t t = agent_now_ms();
 			agent_emit_button(button, mode, t);
@@ -887,7 +887,7 @@ static cJSON *agent_do_input_mouse(cJSON *params, cJSON *resp) {
 			}
 			if (drag_target && !drag_target->isfocusing && drag_target->mon) {
 				set_selected_monitor(drag_target->mon);
-				client_focus(drag_target, 1);
+				client_focus(drag_target, (FocusOpts){.lift = true});
 			}
 			uint32_t t = agent_now_ms();
 			uint32_t button = agent_button_code(jstr(params, "button"));
@@ -1321,7 +1321,7 @@ static cJSON *agent_do_input_keyboard(cJSON *params, cJSON *resp) {
 		target = c;
 		if (!background && !c->isfocusing) {
 			set_selected_monitor(c->mon);
-			client_focus(c, 1);
+			client_focus(c, (FocusOpts){.lift = true});
 		}
 	}
 
@@ -1593,7 +1593,7 @@ static cJSON *agent_do_capture(cJSON *params, cJSON *resp, int *out_fd) {
 		 * bleed into a window capture. */
 		if (!window->isfocusing) {
 			set_selected_monitor(m);
-			client_focus(window, 1);
+			client_focus(window, (FocusOpts){.lift = true});
 		}
 		double scale = m->wlr_output->scale;
 		cx = (int)lround((window->geom.x - m->m.x) * scale);

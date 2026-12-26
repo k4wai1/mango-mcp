@@ -43,7 +43,7 @@ jobs:
 
       - name: Generate combined compositor patch
         run: |
-          git clone --depth 1 --branch 0.19.6 https://github.com/mangowm/mango.git mangowc
+          git clone --depth 1 --branch 0.19.22 https://github.com/mangowm/mango.git mangowc
           ./scripts/build-combined-patch.sh mangowc dist/mango-agent-control.patch
 
       - uses: actions/download-artifact@v4
